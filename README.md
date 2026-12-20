@@ -1,4 +1,4 @@
-# Crypto Terminal v0.5
+# Crypto Terminal v0.7
 
 Crypto Terminal prints a single color-coded snapshot of BTC, ETH, SOL and TRX prices in USD. It also plots historical prices using candles from [Kraken’s public OHLC endpoint](https://docs.kraken.com/api-reference/market-data/get-ohlc-data). No account or API key is required. The application cannot place orders.
 
@@ -15,7 +15,53 @@ python main.py
 
 On Windows PowerShell, create the environment with `py -3.14 -m venv .venv` and activate it with `.\.venv\Scripts\Activate.ps1`. Then run the same installation and launch commands.
 
-The application uses Requests, Rich and Matplotlib. The pinned requirements also include packages from the development environment.
+For an existing uv-managed virtual environment without pip, use `uv pip install --python .venv/bin/python -r requirements.txt`.
+
+The application uses Requests, Rich, Matplotlib and PySide6 (Essentials). The pinned requirements also include packages from the development environment.
+
+## Desktop mode
+
+Run from the activated virtual environment on a graphical desktop.
+
+```sh
+python main.py --gui
+```
+
+The desktop uses PySide6 Widgets and Matplotlib QtAgg. Start with `--gui` alone. Without arguments the CLI still prints the table. The first launch opens BTC in 24h line mode with automatic refresh enabled.
+
+![Desktop workspace with simulated prices](crypto-terminal-v0.7-1920.png)
+
+[Full 2560 × 1440 preview](crypto-terminal-v0.7-2560.png) · Both screenshots use simulated data.
+
+The desktop uses Inter or the system sans-serif font, plus JetBrains Mono or a system fixed-width fallback for numeric values. Keep `terminal.svg` and `terminal.qss` beside `desktop.py`.
+
+| Control | Action |
+|---|---|
+| Watchlist | Select BTC, ETH, SOL or TRX. Rows show USD quotes and approximate daily changes. The small charts show hourly closes including the current quote. |
+| Splitters / Statistics | Drag between panels to resize. Toggle the right panel to see range statistics and the latest indicator values. |
+| Chart toolbar | Choose range, candle interval, Line or Candle, and open the Indicators menu. |
+| Indicator checkboxes | Toggle the six indicators independently using cached history. |
+| Refresh / Auto refresh · 60 s | Refresh now or toggle the 60-second timer. Busy ticks are skipped. |
+| Zoom / Pan | Select Zoom and drag a rectangle, or select Pan and drag the chart. Click again to leave the tool. |
+| Home / Back / Forward | Reset the view or navigate zoom history. |
+| Pointer | Inspect OHLCV for the nearest candle. The crosshair shows UTC time and price. Over a lower panel the price label follows the corresponding close. The dashed blue line marks the latest completed close. |
+| Export PNG | Save the current chart with its panels and viewport. |
+
+| Range | Available desktop intervals | Default |
+|---|---|---|
+| 24h | 5m, 15m, 30m, 1h | 5m |
+| 7d | 30m, 1h, 4h | 1h |
+| 30d | 4h, 24h | 4h |
+
+The statistics panel uses the entire selected period, independent of zoom. The starting close is the baseline for percentage change. High, low, bar count and total base-asset volume exclude the candle that ended at that baseline. The blue range marker shows the latest close between low and high. Indicator values use the selected candle interval.
+
+On normal exit Qt saves window geometry, panel widths and visibility, market, period, interval, chart type, indicators and automatic refresh in the user settings for `CryptoTerminal/Desktop`. Market data and zoom are session-only.
+
+Each refresh uses a single worker thread. It loads the selected chart first, then each of the four quotes. Selection changes discard obsolete responses and queue only the last selection. An in-flight HTTP call may need to finish before a new selection loads or the app closes. Changing the chart type or indicators does not make a network request. Refresh keeps manually adjusted axis limits, even when a new candle arrives. Home returns to the full range. Changing the market, range, interval or chart type resets the view.
+
+The GUI always requests 200 extra completed candles for immediate indicator toggles. A market with too little history can still work in CLI mode with fewer indicators. Watchlist quotes include the current hourly candle, while the chart ends at the last completed candle. Update times use the computer's local clock. The chart and cursor use UTC.
+
+If a request fails, **Stale** marks the last successful data for that row or chart. Hover over a failed row for details. **Unavailable** means there is no previous snapshot. Chart snapshots are kept in memory per asset, period and interval until exit. A saved PNG contains the plotted data without the window's freshness status.
 
 ## Historical charts
 
@@ -65,7 +111,7 @@ Use `--save FILE.png` to write a PNG without opening a window. The base image is
 
 Before plotting, the program validates the visible and preceding candles. OHLC prices must be finite and positive, both open and close must lie between low and high, and volume must be finite and nonnegative. It keeps 19 preceding closes for SMA 20, 49 for SMA 50, 20 for volatility, or 200 for EMA and RSI. Only the longest requested history is needed. With all indicators, the three periods require 489, 369 and 381 completed candles respectively. The chart fails if required history is missing. Recursive indicators can differ slightly from calculations seeded on a longer series.
 
-The Tokyo Night chart labels prices in USD and closing times in UTC. The program checks the selected window for consecutive, aligned timestamps ending in the current interval. It rejects missing history and invalid closing prices instead of filling gaps. Check your system clock if timestamps are rejected. A request crossing an interval boundary may need a retry.
+The CLI chart uses the Tokyo Night palette and labels prices in USD and closing times in UTC. The program checks the selected window for consecutive, aligned timestamps ending in the current interval. It rejects missing history and invalid closing prices instead of filling gaps. Check your system clock if timestamps are rejected. A request crossing an interval boundary may need a retry.
 
 Chart errors return exit code 1. Invalid arguments return 2. A table run returns 0 even when individual rows are unavailable.
 
@@ -116,16 +162,22 @@ Run the offline suite from the project root with the virtual environment active.
 python -m unittest -v
 ```
 
-The tests use `unittest.mock` to simulate Kraken responses and network failures. They cover parsing, percentage calculations, price formatting, diagnostics and table rendering after a pair fails.
+Desktop tests render offscreen with real Qt events and worker threads. For headless Linux environments you can explicitly run `QT_QPA_PLATFORM=offscreen python -m unittest -v`. The tests use `unittest.mock` to simulate Kraken responses and network failures. They cover parsing, percentage calculations, price formatting, diagnostics and table rendering after a pair fails.
 
 ## Project files
 
 | File | Purpose |
 |---|---|
-| `main.py` | CLI and default table |
+| `main.py` | CLI, default table and desktop entry point |
+| `desktop.py` | PySide6 workspace, embedded canvas, refresh worker and snapshots |
+| `workspace_ui.py` | Watchlist, sparklines, crosshair and range marker |
+| `terminal.qss`, `terminal.svg` | Desktop theme and original application icon |
+| `report-v0.7.md` | Redesign and verification report in Polish |
+| `test_desktop.py` | Desktop integration tests |
+| `report-v0.6.md` | Desktop implementation and verification report in Polish |
 | `kraken.py` | Public API, OHLCV validation and time windows |
 | `indicators.py` | Moving averages, RSI and volatility |
-| `charts.py` | Tokyo Night charts and PNG export |
+| `charts.py` | Shared plotting logic and CLI PNG export |
 | `test_indicators.py` | Mathematical reference cases |
 | `report-v0.5.md` | v0.5 verification report in Polish |
 | `test_main.py` | Offline table and API tests |

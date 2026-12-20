@@ -1,0 +1,36 @@
+QWidget { color:#E8EAED; font-size:14px; background:transparent; }
+QMainWindow, QWidget#root, QSplitter::handle { background:#101114; }
+QFrame#panel, QFrame#header, QFrame#footer { background:#181A1F; border:1px solid #292D35; border-radius:8px; }
+QFrame#header { border:0; border-bottom:1px solid #292D35; border-radius:0; }
+QFrame#footer { border:0; border-top:1px solid #292D35; border-radius:0; }
+QLabel#brand { font-size:18px; font-weight:700; }
+QLabel#heading { font-size:16px; font-weight:600; }
+QLabel#symbol { font-size:20px; font-weight:700; }
+QLabel#price { font-size:24px; font-weight:600; }
+QLabel#muted, QLabel#small { color:#969CA8; font-size:13px; }
+QLabel#small { font-size:12px; }
+QLabel#tag { background:#222C40; color:#8FB4FF; border-radius:4px; padding:3px 7px; font-size:12px; }
+QFrame#rule { background:#292D35; }
+QPushButton, QComboBox, QToolButton {
+ border:1px solid #292D35; border-radius:5px; background:#1E2127;
+ padding:6px 11px; font-size:13px; font-weight:500;
+}
+QPushButton:hover, QComboBox:hover, QToolButton:hover { background:#292D35; }
+QPushButton:checked, QToolButton:checked { background:#222C40; color:#8FB4FF; border-color:#36548B; }
+QPushButton#primary { background:#5B8DEF; color:#101114; font-weight:600; }
+QPushButton#primary:hover { background:#78A2F5; }
+QPushButton:disabled, QToolButton:disabled { color:#656A75; background:#181A1F; }
+QPushButton#market { background:transparent; border:0; border-left:3px solid transparent; border-radius:0; padding:0; }
+QPushButton#market:hover { background:#202329; }
+QPushButton#market:checked { background:#1E283B; border-left:3px solid #5B8DEF; }
+QComboBox { padding-right:8px; }
+QComboBox QAbstractItemView, QMenu { background:#1E2127; border:1px solid #363B45; selection-background-color:#283A5C; padding:5px; }
+QMenu::item { padding:7px 22px; }
+QMenu::item:selected { background:#283A5C; }
+QCheckBox { spacing:7px; font-size:13px; }
+QCheckBox::indicator { width:13px; height:13px; border:1px solid #666C76; border-radius:4px; }
+QCheckBox::indicator:checked { background:#5B8DEF; border-color:#5B8DEF; }
+QToolBar { border:none; spacing:2px; }
+QToolButton { padding:5px; border:0; background:transparent; }
+QSplitter::handle:hover { background:#36548B; }
+QToolTip { color:#E8EAED; background:#292D35; border:none; padding:5px; }

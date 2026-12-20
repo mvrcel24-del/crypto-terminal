@@ -138,9 +138,10 @@ def parse_candle(row: list, interval: int) -> Candle:
     return Candle(end, opening, high, low, close, volume)
 
 
-def get_history(pair: str, period: str, extra: int = 0) -> list[Candle]:
+def get_history(pair: str, period: str, extra: int = 0, interval: int | None = None) -> list[Candle]:
     """Include preceding candles for indicators, excluding the unfinished candle."""
-    interval, hours = PERIODS[period]
+    default, hours = PERIODS[period]
+    interval = interval or default
     visible = hours * 60 // interval + 1
     count = visible + extra
     if count > 720:

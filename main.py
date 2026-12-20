@@ -38,7 +38,8 @@ def show_table() -> None:
 def main(argv: list[str] | None = None) -> int:
     """Run the default table or the requested chart."""
     parser = argparse.ArgumentParser(description="Show Kraken USD prices or a historical chart.")
-    parser.add_argument("--version", action="version", version="Crypto Terminal v0.5")
+    parser.add_argument("--version", action="version", version="Crypto Terminal v0.7")
+    parser.add_argument("--gui", action="store_true", help="Open the PySide6 desktop app")
     parser.add_argument("--chart", type=str.upper, choices=list(COINS), help="Chart one asset")
     parser.add_argument("--period", choices=list(PERIODS), help="Chart duration (default 24h)")
     parser.add_argument("--save", type=Path, metavar="FILE.png", help="Save instead of opening a window")
@@ -55,6 +56,12 @@ def main(argv: list[str] | None = None) -> int:
         parser.add_argument(f"--{name}", action="store_true", help=description)
     args = parser.parse_args(argv)
     enabled = {name for name in options if getattr(args, name)}
+    if args.gui:
+        if args.chart or args.period or args.save or args.type or enabled:
+            parser.error("--gui cannot be combined with chart options")
+        from desktop import run
+
+        return run()
     if not args.chart:
         if args.period or args.save or args.type or enabled:
             parser.error("Chart options require --chart")

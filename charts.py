@@ -38,6 +38,7 @@ def draw_chart(
     kind: str,
     enabled: set[str],
     panels: list[str],
+    interval: int | None = None,
 ) -> None:
     """Compute on full history, then draw only the requested UTC window."""
     import matplotlib.dates as mdates
@@ -46,8 +47,9 @@ def draw_chart(
     visible = history[start:]
     prices = [bar.close for bar in history]
     dates = [bar.end for bar in visible]
-    colors = [GREEN if bar.close >= bar.open else RED for bar in visible]
-    width = 0.72 * PERIODS[period][0] / (24 * 60)  # Matplotlib measures dates in days.
+    green, red = ("#22AB94", "#F23645") if interval else (GREEN, RED)
+    colors = [green if bar.close >= bar.open else red for bar in visible]
+    width = 0.72 * (interval or PERIODS[period][0]) / (24 * 60)  # Matplotlib measures dates in days.
 
     figure.set_facecolor(BACKGROUND)
     axes = figure.subplots(len(panels) + 1, sharex=True, squeeze=False,
