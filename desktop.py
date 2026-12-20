@@ -1,5 +1,6 @@
 """PySide6 desktop client. Only the worker performs network requests."""
 
+import json
 import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
@@ -9,7 +10,7 @@ from PySide6.QtCore import QSettings, QStandardPaths, Qt, QTimer
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFileDialog, QFrame,
     QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox, QPushButton, QSizePolicy,
-    QSplitter, QVBoxLayout, QWidget, QWidgetAction,
+    QSplitter, QStackedWidget, QVBoxLayout, QWidget, QWidgetAction,
 )
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
 from matplotlib.dates import DateFormatter, date2num
@@ -19,6 +20,8 @@ import charts
 import indicators
 import kraken
 import markets
+from portfolio import Ledger, Quote, amount
+from portfolio_ui import PortfolioPage
 from market_worker import Fetch
 from watchlist import Watchlist
 from workspace_ui import (
@@ -49,7 +52,7 @@ class Terminal(QMainWindow, Watchlist):
     def __init__(self, settings=None):
         super().__init__()
         self.settings = settings or QSettings("CryptoTerminal", "Desktop")
-        self.setWindowTitle("Crypto Terminal  ·  v0.8")
+        self.setWindowTitle("Crypto Terminal  ·  v0.9")
         self.setWindowIcon(QIcon(str(ASSETS / "terminal.svg")))
         if "Inter" in QFontDatabase.families():
             self.setFont(QFont("Inter"))
@@ -66,6 +69,7 @@ class Terminal(QMainWindow, Watchlist):
         folder = (Path(settings.fileName()).parent if settings is not None else
                   Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)))
         self.store = markets.Store(folder / "markets.sqlite3")
+        self.ledger = Ledger(self.store.path, clock=lambda: kraken.time())
         self.watch = self.store.watch()
         self.catalog = {}
         self.comparison = ()
@@ -89,11 +93,21 @@ class Terminal(QMainWindow, Watchlist):
         self.split.setChildrenCollapsible(False)
         content = row(layout, 10)
         content.setContentsMargins(10, 10, 10, 10)
-        content.addWidget(self.split)
+        self.pages = QStackedWidget()
+        content.addWidget(self.pages)
+        self.pages.addWidget(self.split)
         layout.setStretch(1, 1)
         self.build_watchlist()
         self.build_center()
         self.build_stats()
+        self.portfolio = PortfolioPage(self, self.ledger)
+        self.pages.addWidget(self.portfolio)
+        for pair, (stamp, payload) in self.store.quotes().items():
+            try:
+                price, _ = json.loads(payload)
+                self.portfolio.prices[pair] = Quote(amount(str(price), "cached price", 18), stamp, True)
+            except (TypeError, ValueError):
+                continue
         self.shortcuts()
         self.split.setStretchFactor(1, 1)
         self.split.setSizes([360, 935, 265])
@@ -130,7 +144,13 @@ class Terminal(QMainWindow, Watchlist):
         logo.setPixmap(self.windowIcon().pixmap(32, 32))
         top.addWidget(logo)
         top.addWidget(QLabel("Crypto Terminal", objectName="brand"))
-        top.addWidget(QLabel("v0.8", objectName="tag"), 0, Qt.AlignmentFlag.AlignVCenter)
+        top.addWidget(QLabel("v0.9", objectName="tag"), 0, Qt.AlignmentFlag.AlignVCenter)
+        self.markets_nav = QPushButton("Markets", checkable=True, checked=True)
+        self.portfolio_nav = QPushButton("Portfolio", checkable=True)
+        self.markets_nav.clicked.connect(lambda: self.navigate(False))
+        self.portfolio_nav.clicked.connect(lambda: self.navigate(True))
+        top.addWidget(self.markets_nav)
+        top.addWidget(self.portfolio_nav)
         top.addStretch()
         self.auto = QCheckBox("Auto refresh · 60 s")
         self.auto.toggled.connect(self.toggle_timer)
@@ -144,6 +164,30 @@ class Terminal(QMainWindow, Watchlist):
         self.export = QPushButton("Export PNG", objectName="primary")
         self.export.clicked.connect(self.save)
         top.addWidget(self.export)
+
+    def navigate(self, portfolio):
+        self.markets_nav.setChecked(not portfolio)
+        self.portfolio_nav.setChecked(portfolio)
+        self.stats_button.setVisible(not portfolio)
+        self.export.setVisible(not portfolio)
+        self.pages.setCurrentIndex(int(portfolio))
+        if portfolio:
+            self.portfolio.render()
+
+    def receive_prices(self, exact, stamp):
+        if not self.current():
+            return
+        prices = self.portfolio.prices
+        for pair in prices.keys() - exact.keys():
+            old = prices[pair]
+            prices[pair] = Quote(old.price, old.received, True)
+        prices.update({pair: Quote(value, stamp) for pair, value in exact.items()})
+        try:
+            self.ledger.mark_all(prices)
+        except (sqlite3.Error, ValueError, ArithmeticError) as error:
+            self.statusBar().showMessage(f"Portfolio snapshot failed: {error}", 10000)
+        if self.portfolio.isVisible():
+            self.portfolio.render()
 
     def build_center(self):
         center, layout = panel()
@@ -290,6 +334,11 @@ class Terminal(QMainWindow, Watchlist):
         self.reload.setEnabled(False)
         self.message("Loading…")
         self.worker = Fetch(self.key, self.watch, self.store, self.budget, EXTRA, force)
+        try:
+            self.worker.held_pairs = self.ledger.held_pairs()
+        except sqlite3.Error as error:
+            self.statusBar().showMessage(f"Portfolio database unavailable: {error}", 10000)
+        self.worker.portfolio_prices.connect(self.receive_prices)
         self.worker.catalog.connect(self.receive_catalog)
         self.worker.failed.connect(self.worker_failed)
         self.worker.history.connect(self.receive_history)
@@ -618,11 +667,13 @@ class Terminal(QMainWindow, Watchlist):
             self.message("Closing after the current request…")
             event.ignore()
         else:
+            if self.portfolio.account:
+                self.settings.setValue("account", self.portfolio.account)
             self.settings.setValue("sort", self.sort.currentIndex())
             self.settings.setValue("symbol", self.symbol)
             self.settings.setValue("period", self.period.currentText())
             self.settings.setValue("interval", self.interval.currentData())
-            self.settings.setValue("kind", self.kind.currentIndex())
+            self.settings.setValue("kind", self.single_kind if self.comparison else self.kind.currentIndex())
             self.settings.setValue("auto", self.auto.isChecked())
             self.settings.setValue("stats", self.stats_button.isChecked())
             self.settings.setValue("layout", self.split.saveState())

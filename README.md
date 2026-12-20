@@ -1,4 +1,4 @@
-# Crypto Terminal v0.8
+# Crypto Terminal v0.9
 
 Crypto Terminal prints a single color-coded snapshot of BTC, ETH, SOL and TRX prices in USD. It also plots historical prices using candles from [Kraken’s public OHLC endpoint](https://docs.kraken.com/api-reference/market-data/get-ohlc-data). No account or API key is required. The application cannot place orders.
 
@@ -28,6 +28,32 @@ python main.py --gui
 ```
 
 The desktop uses PySide6 Widgets and Matplotlib QtAgg. Start with `--gui` alone. Without arguments the CLI still prints the table. The first launch opens BTC in 24h line mode with automatic refresh enabled.
+
+### Portfolio Analytics
+
+Open **Portfolio** in the top navigation. This is an educational simulator using virtual USD. It has no exchange login, deposits, borrowing, leverage, private API or real orders.
+
+![Portfolio Analytics with simulated quotes and trades](crypto-terminal-v0.9.png)
+
+1. Select **New portfolio**, enter a unique name, a positive starting balance and a percentage fee. The editable examples are USD 10,000 and 0.10%. Use a decimal point. Each portfolio has independent cash, positions, fees and records.
+2. Add markets through **Markets**. In **Portfolio**, select **Simulate trade**, choose a market and BUY or SELL, enter units and review the quote, fee and cash change. Confirmation records a simulated fill at the public last price. If the quote changes while the form is open, review the new price and confirm again.
+3. Use **Fee** to change the rate for future trades. Valid rates are at least 0% and below 100%, with up to six decimal places. Capital and quantity inputs support up to twelve decimal places.
+4. Switch between **Positions** and **Transactions**. **Export CSV** writes the selected portfolio's transactions in execution order with UTC timestamps, symbol, pair, side, quantity, price, rate, commission, realized P&L and remaining cash.
+
+#### Accounting and valuation
+
+- Commission is quantity × price × fee percentage / 100. A purchase reduces cash by the gross amount plus commission and adds that amount to open cost basis. The weighted average is remaining basis divided by units held.
+- A sale releases a proportional share of basis. Net proceeds equal the gross amount less commission. Realized P&L is net proceeds less released basis. A final sale releases all remaining basis. The simulator rejects insufficient cash, including fees, and sales above available units.
+- Portfolio value is cash plus the marked value of open positions. Unrealized P&L is the market value of open positions less their remaining basis. Total return is 100 × (portfolio value − starting capital) / starting capital. Position returns use remaining basis. Hypothetical future sale fees are excluded.
+- The allocation chart includes cash and up to five individual holdings by value. Additional positions are grouped under **Other**. The table still lists every position.
+- A single public Ticker response covers the watchlist and holdings in every portfolio, even after a symbol is removed from the watchlist. The 90-second freshness window measures time since retrieval, not the age of the exchange's last trade. Cached prices after restart, failed requests and missing prices cannot authorize fills. Use **Refresh** to request a new quote.
+- If any open position lacks a fresh price, the page labels the affected rows **Missing** or **Stale**. It hides total value, allocation, aggregate unrealized P&L and return. Cash, cost basis and realized results remain available. Missing observations create gaps in the history. No pre-creation values are generated.
+- The application writes observations at creation, after trades and on accepted quote refreshes. The chart connects recorded points. It does not reconstruct market movements while the app was closed. This simple simulation does not model bid/ask spreads, slippage, liquidity, taxes or exchange trading rules.
+
+The same local `markets.sqlite3` stores portfolios, positions, trades and valuations. Decimal amounts use text columns. Each fill, cash change, basis adjustment and valuation commits in one SQLite transaction. Quote text is converted directly to Decimal for accounting. Floating-point plotting is separate. The CLI remains read-only and independent of the simulator.
+
+### Markets workspace
+
 
 ![Four simulated markets in the v0.8 comparison workspace](crypto-terminal-v0.8.png)
 
@@ -63,7 +89,7 @@ Select a row to remove it or move it with the arrow buttons. Keep at least one a
 
 ### Comparing markets
 
-Choose the primary market, click **Compare**, then select one to three additional watchlist assets. Each line uses **100 × close / first visible close**. For example, 103 represents a 3% increase from the first close. All lines must have matching UTC timestamps. The app rejects mismatched grids and does not fill gaps. Moving the pointer shows indexed values. The statistics panel still describes the primary asset in USD. The selected period remains the normalization baseline when zooming. Click any watchlist row to return to the individual chart and its indicators.
+Choose the primary market, click **Compare**, then select one to three additional watchlist assets. Each line uses **100 × close / first visible close**. For example, 103 represents a 3% increase from the first close. All lines must have matching UTC timestamps. The app rejects mismatched grids and does not fill gaps. Moving the pointer shows indexed values. The statistics panel still describes the primary asset in USD. The selected period remains the normalization baseline when zooming. The chart type displays Line while comparing markets. Click any watchlist row to restore the previous chart type and indicators.
 
 ### Keyboard shortcuts
 
@@ -189,14 +215,18 @@ Run the offline suite from the project root with the virtual environment active.
 python -m unittest -v
 ```
 
-Desktop tests render offscreen with real Qt events and worker threads. For headless Linux environments you can explicitly run `QT_QPA_PLATFORM=offscreen python -m unittest -v`. The tests use `unittest.mock` to simulate Kraken responses and network failures. They cover parsing, percentage calculations, price formatting, diagnostics and table rendering after a pair fails.
+Desktop tests render offscreen with real Qt events and worker threads. For headless Linux environments you can explicitly run `QT_QPA_PLATFORM=offscreen python -m unittest -v`. The tests use `unittest.mock` to simulate Kraken responses and network failures. They cover market data, charts, portfolio forms, accounting, SQLite isolation and rollback, stale prices and export. Portfolio tests use temporary databases.
 
 ## Project files
 
 | File | Purpose |
 |---|---|
 | `main.py` | CLI, default table and desktop entry point |
-| `desktop.py` | PySide6 workspace, embedded canvas and comparison charts |
+| `desktop.py` | Markets / Portfolio navigation, embedded canvas and comparison charts |
+| `portfolio.py` | Decimal ledger, positions, transaction history, valuations and CSV |
+| `portfolio_ui.py` | Simulator forms, portfolio charts, tables and freshness indicators |
+| `test_portfolio.py` | Accounting, SQLite rollback, concurrency, restart and export tests |
+| `report-v0.9.md` | Portfolio Analytics implementation and verification report in Polish |
 | `markets.py` | SQLite storage, public market API, pacing and normalization |
 | `market_worker.py` | Serialized requests and hourly history queue |
 | `watchlist.py` | Search, editing, sorting, shortcuts and comparison selection |

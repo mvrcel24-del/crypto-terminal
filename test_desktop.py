@@ -315,18 +315,21 @@ class DesktopTests(unittest.TestCase):
 
     def test_compare_and_return_to_single(self):
         window = self.launch()
+        window.kind.setCurrentIndex(1)
         window.activate_market("BTC", ["ETH", "SOL", "TRX"])
         self.wait_for(lambda: window.worker is None)
         self.assertEqual(len(window.normalized), 4)
         self.assertTrue(all(values[0] == 100 for values in window.normalized.values()))
         self.assertIn("Base 100", window.last.text())
         self.assertFalse(window.kind.isEnabled())
+        self.assertEqual(window.kind.currentText(), "Line")
         self.assertNotIn("$", window.cursor.text())
         self.assertEqual(len(window.figure.axes[0].get_legend().texts), 4)
         window.cards["SOL"].click()
         self.wait_for(lambda: window.worker is None)
         self.assertFalse(window.comparison)
         self.assertTrue(window.kind.isEnabled())
+        self.assertEqual(window.kind.currentText(), "Candle")
         self.assertIn("$", window.last.text())
 
     def test_cached_chart_after_restart_offline(self):
@@ -369,3 +372,75 @@ class DesktopTests(unittest.TestCase):
         self.wait_for(lambda: window.worker is None)
         self.public.assert_called_once_with("Ticker")
         self.fetch.assert_not_called()
+
+    def test_portfolio_navigation_and_held_pair_outside_watchlist(self):
+        window = self.launch()
+        page = window.portfolio
+        window.portfolio_nav.click()
+        self.assertTrue(page.isVisible())
+        self.assertFalse(page.trade.isEnabled())
+        account = window.ledger.create("Training", "1000", "1")
+        window.ledger.trade(account, "BTC", "XBTUSD", "BUY", "2", page.prices)
+        page.populate(account)
+        self.assertEqual(page.positions.rowCount(), 1)
+        self.assertEqual(page.trades.rowCount(), 1)
+        self.assertEqual(page.tiles["Portfolio value"].text(), "$997.80")
+        self.assertEqual(len(page.figure.axes), 2)
+        window.markets_nav.click()
+        self.public.reset_mock()
+        window.remove_selected()
+        self.wait_for(lambda: window.worker is None)
+        self.assertNotIn("BTC", window.watch)
+        self.public.assert_called_once_with("Ticker")
+        window.portfolio_nav.click()
+        self.assertEqual(page.tiles["Portfolio value"].text(), "$997.80")
+        self.public.side_effect = TimeoutError("offline")
+        window.refresh()
+        self.wait_for(lambda: window.worker is None)
+        self.assertIn("Stale", page.notice.text())
+        self.assertEqual(page.tiles["Portfolio value"].text(), "—")
+        self.assertEqual(page.tiles["Cash"].text(), "$777.80")
+        self.assertIsNone(window.ledger.valuations(account)[-1]["total"])
+
+    def test_portfolio_forms(self):
+        from PySide6.QtCore import QTimer
+        from PySide6.QtWidgets import QLineEdit, QDialogButtonBox
+        window = self.launch()
+        window.portfolio_nav.click()
+        page = window.portfolio
+
+        def submit(text):
+            dialog = self.app.activeModalWidget()
+            dialog.findChildren(QLineEdit)[0].setText(text)
+            dialog.findChild(QDialogButtonBox).button(QDialogButtonBox.StandardButton.Ok).click()
+
+        QTimer.singleShot(0, lambda: submit("Practice"))
+        page.create()
+        self.assertEqual(page.accounts.currentText(), "Practice")
+        QTimer.singleShot(0, lambda: submit("2"))
+        page.simulate()
+        self.assertEqual(page.positions.rowCount(), 1)
+        self.assertEqual(page.tiles["Cash"].text(), "$9,779.78")
+        QTimer.singleShot(0, lambda: submit("0.5"))
+        page.edit_fee()
+        self.assertEqual(page.fees.text(), "Fee 0.5%")
+
+    def test_exact_quote_and_cache_only_restart(self):
+        from decimal import Decimal
+        original = self.public_data("Ticker")
+        original["XBTUSD"]["c"] = ["0.123456789012345678"]
+        self.public.side_effect = lambda endpoint: original if endpoint == "Ticker" else self.public_data(endpoint)
+        window = self.launch()
+        page = window.portfolio
+        self.assertEqual(page.prices["XBTUSD"].price, Decimal("0.123456789012345678"))
+        account = window.ledger.create("Tiny", "5", "0")
+        window.ledger.trade(account, "BTC", "XBTUSD", "BUY", "2", page.prices)
+        page.populate(account)
+        window.close()
+        self.public.side_effect = TimeoutError("offline")
+        restored = self.launch()
+        restored.portfolio_nav.click()
+        self.assertEqual(restored.portfolio.account, account)
+        self.assertIn("Stale", restored.portfolio.notice.text())
+        with self.assertRaises(ValueError):
+            restored.ledger.trade(account, "BTC", "XBTUSD", "SELL", "1", restored.portfolio.prices)

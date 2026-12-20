@@ -38,7 +38,7 @@ def show_table() -> None:
 def main(argv: list[str] | None = None) -> int:
     """Run the default table or the requested chart."""
     parser = argparse.ArgumentParser(description="Show Kraken USD prices or a historical chart.")
-    parser.add_argument("--version", action="version", version="Crypto Terminal v0.8")
+    parser.add_argument("--version", action="version", version="Crypto Terminal v0.9")
     parser.add_argument("--gui", action="store_true", help="Open the PySide6 desktop app")
     parser.add_argument("--chart", type=str.upper, choices=list(COINS), help="Chart one asset")
     parser.add_argument("--period", choices=list(PERIODS), help="Chart duration (default 24h)")

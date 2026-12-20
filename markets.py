@@ -199,11 +199,15 @@ class History:
             raise
 
 
-def ticker_price(tickers, pair):
+def ticker_raw(tickers, pair):
     item = tickers.get(pair, tickers.get(kraken.PAIR_KEYS.get(pair)))
     if not isinstance(item, dict) or not isinstance(item.get("c"), list) or not item["c"]:
         raise ValueError("No ticker price")
-    return kraken.number(item["c"][0], "ticker")
+    return item["c"][0]
+
+
+def ticker_price(tickers, pair):
+    return kraken.number(ticker_raw(tickers, pair), "ticker")
 
 
 def quote_data(price, rows, hour):

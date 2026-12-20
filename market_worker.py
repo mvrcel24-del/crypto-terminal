@@ -7,12 +7,14 @@ from PySide6.QtCore import QThread, Signal
 
 import kraken
 import markets
+from portfolio import amount
 
 ERRORS = (OSError, ValueError, ArithmeticError, sqlite3.Error)
 MAX_BASELINES = 6
 
 
 class Fetch(QThread):
+    portfolio_prices = Signal(object, int)
     history = Signal(object, int, str)
     quote = Signal(str, object, str)
     cached_quote = Signal(str, object, int, str)
@@ -23,6 +25,7 @@ class Fetch(QThread):
         super().__init__()
         self.key = key
         self.watch = watch.copy()
+        self.held_pairs = set()
         self.store = store
         self.budget = budget
         self.extra = extra
@@ -84,13 +87,22 @@ class Fetch(QThread):
         try:
             tickers = self.budget.call(markets.public, "Ticker")
         except ERRORS as error:
+            self.portfolio_prices.emit({}, int(kraken.time()))
             for symbol, pair in self.watch.items():
                 self.offline_quote(symbol, pair, error)
             return
 
         missing = []
-        snapshots = {}
         now = int(kraken.time())
+        # Preserve the exchange's decimal text separately from plotting floats.
+        exact = {}
+        for pair in self.held_pairs.union(self.watch.values()):
+            try:
+                exact[pair] = amount(markets.ticker_raw(tickers, pair), "ticker", 18)
+            except ValueError:
+                continue
+        self.portfolio_prices.emit(exact, now)
+        snapshots = {pair: (str(price), []) for pair, price in exact.items()}
         for symbol, pair in self.watch.items():
             if self.isInterruptionRequested():
                 return
@@ -104,7 +116,7 @@ class Fetch(QThread):
                 except (ValueError, ArithmeticError):
                     data = (price, None, [])
                 self.quote.emit(symbol, data, "")
-                snapshots[pair] = (price, data[2])
+                snapshots[pair] = (str(exact.get(pair, price)), data[2])
                 if data[1] is None:
                     missing.append((symbol, pair, price))
             except ERRORS as error:
@@ -122,7 +134,7 @@ class Fetch(QThread):
                 now = int(kraken.time())
                 data = markets.quote_data(price, rows, now)
                 self.store.put(pair, 60, rows[-721:], now)
-                self.store.save_quotes({pair: (price, data[2])}, now)
+                self.store.save_quotes({pair: (str(exact.get(pair, price)), data[2])}, now)
                 self.quote.emit(symbol, data, "")
             except ERRORS as error:
                 self.quote.emit(symbol, (price, None, []), str(error))

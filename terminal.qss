@@ -42,3 +42,8 @@ QScrollBar:vertical { width:9px; background:#101114; }
 QScrollBar::handle:vertical { background:#414854; border-radius:4px; min-height:24px; }
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical { height:0; }
 QDialog { background:#181A1F; }
+QTabWidget::pane, QTableWidget { background:#181A1F; border:1px solid #292D35; }
+QHeaderView::section { background:#1E2127; color:#969CA8; padding:9px; border:none; }
+QTabBar::tab { background:#181A1F; color:#969CA8; padding:10px 20px; }
+QTabBar::tab:selected { color:#E8EAED; border-bottom:2px solid #5B8DEF; }
+QTableWidget::item:selected { background:#233451; color:#E8EAED; }

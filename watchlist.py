@@ -91,7 +91,7 @@ class Watchlist:
             ("Ctrl+B", self.stats_button.click), ("Ctrl+0", self.nav.home),
         ):
             shortcut = QShortcut(QKeySequence(key), self)
-            shortcut.activated.connect(action)
+            shortcut.activated.connect(lambda run=action: run() if self.split.isVisible() else None)
 
     def sync_cards(self):
         for symbol in list(self.cards):
@@ -221,6 +221,14 @@ class Watchlist:
     def activate_market(self, symbol, others=()):
         if len(others) > 3 or len(set([symbol, *others])) != len(others) + 1:
             raise ValueError("Choose up to four distinct markets")
+        if not self.comparison and others:
+            self.single_kind = self.kind.currentIndex()
+        self.kind.blockSignals(True)
+        if others:
+            self.kind.setCurrentIndex(0)
+        elif self.comparison:
+            self.kind.setCurrentIndex(self.single_kind)
+        self.kind.blockSignals(False)
         self.comparison = tuple(others)
         self.compare_button.setText(f"Compare · {1 + len(others)}" if others else "Compare")
         self.cards[symbol].setChecked(True)
