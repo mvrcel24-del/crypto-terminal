@@ -1,13 +1,14 @@
 """PySide6 desktop client. Only the worker performs network requests."""
 
+import sqlite3
 from datetime import UTC, datetime
 from pathlib import Path
 
 from PySide6.QtGui import QFont, QFontDatabase, QIcon
-from PySide6.QtCore import QSettings, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QSettings, QStandardPaths, Qt, QTimer
 from PySide6.QtWidgets import (
-    QApplication, QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFrame,
-    QHBoxLayout, QLabel, QMainWindow, QMenu, QPushButton, QSizePolicy,
+    QApplication, QCheckBox, QComboBox, QFileDialog, QFrame,
+    QHBoxLayout, QLabel, QMainWindow, QMenu, QMessageBox, QPushButton, QSizePolicy,
     QSplitter, QVBoxLayout, QWidget, QWidgetAction,
 )
 from matplotlib.backends.backend_qtagg import FigureCanvasQTAgg, NavigationToolbar2QT
@@ -17,9 +18,12 @@ from matplotlib.figure import Figure
 import charts
 import indicators
 import kraken
+import markets
+from market_worker import Fetch
+from watchlist import Watchlist
 from workspace_ui import (
     ASSETS, BLUE, BORDER, FG, GREEN, MUTED, NAMES, PANEL, RED, RIGHT,
-    Crosshair, MarketRow, RangeBar, mono, panel, row, rule,
+    Crosshair, RangeBar, mono, panel, row, rule,
 )
 
 LABELS = {
@@ -34,51 +38,18 @@ def timestamp() -> str:
     return datetime.now().strftime("%H:%M:%S")
 
 
-class Fetch(QThread):
-    """Emit results independently so a slow quote cannot delay the chart."""
-
-    history = Signal(object, str)
-    quote = Signal(str, object, str)
-
-    def __init__(self, key: tuple[str, str, int]):
-        super().__init__()
-        self.key = key
-
-    def run(self) -> None:
-        symbol, period, interval = self.key
-        try:
-            bars = kraken.get_history(kraken.COINS[symbol], period, EXTRA, interval)
-        except (OSError, ValueError, ArithmeticError) as error:
-            self.history.emit(None, str(error))
-        else:
-            self.history.emit(bars, "")
-
-        for asset, pair in kraken.COINS.items():
-            if self.isInterruptionRequested():
-                return
-            try:
-                data = kraken.fetch_ohlc(pair, 60)
-                price, change = kraken.parse_market_data(data, pair)
-                rows = kraken.read_candles(data, pair)[-25:]
-                trace = [kraken.close_price(item, "hourly") for item in rows]
-            except (OSError, ValueError, ArithmeticError) as error:
-                self.quote.emit(asset, None, str(error))
-            else:
-                self.quote.emit(asset, (price, change, trace), "")
-
-
 class Navigation(NavigationToolbar2QT):
     toolitems = [item for item in NavigationToolbar2QT.toolitems
                  if item[0] in ("Home", "Back", "Forward", "Pan", "Zoom")]
 
 
-class Terminal(QMainWindow):
+class Terminal(QMainWindow, Watchlist):
     """Own the selected market, latest snapshots and one active worker."""
 
     def __init__(self, settings=None):
         super().__init__()
         self.settings = settings or QSettings("CryptoTerminal", "Desktop")
-        self.setWindowTitle("Crypto Terminal  ·  v0.7")
+        self.setWindowTitle("Crypto Terminal  ·  v0.8")
         self.setWindowIcon(QIcon(str(ASSETS / "terminal.svg")))
         if "Inter" in QFontDatabase.families():
             self.setFont(QFont("Inter"))
@@ -92,11 +63,21 @@ class Terminal(QMainWindow):
         self.failed_quotes = []
         self.cache = {}
         self.visible = []
+        folder = (Path(settings.fileName()).parent if settings is not None else
+                  Path(QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppLocalDataLocation)))
+        self.store = markets.Store(folder / "markets.sqlite3")
+        self.watch = self.store.watch()
+        self.catalog = {}
+        self.comparison = ()
+        self.budget = markets.RequestBudget()
         self.symbol = self.settings.value("symbol", "BTC")
-        if self.symbol not in NAMES:
-            self.symbol = "BTC"
+        if self.symbol not in self.watch:
+            self.symbol = next(iter(self.watch))
         self.timer = QTimer(self, interval=60_000)
         self.timer.timeout.connect(self.refresh)
+        self.age_timer = QTimer(self, interval=15_000)
+        self.age_timer.timeout.connect(self.check_age)
+        self.age_timer.start()
         root = QWidget(objectName="root")
         self.setCentralWidget(root)
         layout = QVBoxLayout(root)
@@ -113,8 +94,9 @@ class Terminal(QMainWindow):
         self.build_watchlist()
         self.build_center()
         self.build_stats()
+        self.shortcuts()
         self.split.setStretchFactor(1, 1)
-        self.split.setSizes([325, 970, 265])
+        self.split.setSizes([360, 935, 265])
         if self.settings.contains("layout"):
             self.split.restoreState(self.settings.value("layout"))
         self.stats_button.toggled.connect(self.stats.setVisible)
@@ -127,7 +109,7 @@ class Terminal(QMainWindow):
         bottom.setContentsMargins(20, 0, 20, 0)
         self.connection = QLabel()
         bottom.addWidget(self.connection)
-        self.source = QLabel("   Kraken   /   Public OHLC", objectName="muted")
+        self.source = QLabel("   Kraken   /   Spot USD", objectName="muted")
         bottom.addWidget(self.source)
         self.status = QLabel(objectName="muted")
         self.status.setTextFormat(Qt.TextFormat.PlainText)
@@ -148,59 +130,20 @@ class Terminal(QMainWindow):
         logo.setPixmap(self.windowIcon().pixmap(32, 32))
         top.addWidget(logo)
         top.addWidget(QLabel("Crypto Terminal", objectName="brand"))
-        top.addWidget(QLabel("v0.7", objectName="tag"), 0, Qt.AlignmentFlag.AlignVCenter)
+        top.addWidget(QLabel("v0.8", objectName="tag"), 0, Qt.AlignmentFlag.AlignVCenter)
         top.addStretch()
         self.auto = QCheckBox("Auto refresh · 60 s")
         self.auto.toggled.connect(self.toggle_timer)
         self.auto.setChecked(self.settings.value("auto", True, type=bool))
         top.addWidget(self.auto)
         self.reload = QPushButton("Refresh")
-        self.reload.clicked.connect(self.refresh)
+        self.reload.clicked.connect(lambda: self.refresh(force=True))
         top.addWidget(self.reload)
         self.stats_button = QPushButton("Statistics", checkable=True)
         top.addWidget(self.stats_button)
         self.export = QPushButton("Export PNG", objectName="primary")
         self.export.clicked.connect(self.save)
         top.addWidget(self.export)
-
-    def build_watchlist(self):
-        watch, layout = panel()
-        watch.setMinimumWidth(296)
-        self.split.addWidget(watch)
-        title = row(layout, 17)
-        title.addWidget(QLabel("Watchlist", objectName="heading"))
-        title.addStretch()
-        title.addWidget(QLabel("USD", objectName="tag"))
-        rule(layout)
-        columns = row(layout, 17, 5)
-        columns.addWidget(QLabel("Symbol", objectName="muted"))
-        columns.addWidget(QLabel("Price", objectName="muted"), 1, RIGHT)
-        daily = QLabel("24h (~)", objectName="muted")
-        daily.setFixedWidth(78)
-        daily.setAlignment(RIGHT)
-        columns.addWidget(daily)
-        self.group = QButtonGroup(self)
-        self.cards = {}
-        rows = QVBoxLayout()
-        rows.setSpacing(0)
-        layout.addLayout(rows)
-        for symbol in kraken.COINS:
-            card = MarketRow(symbol)
-            self.group.addButton(card)
-            self.cards[symbol] = card
-            rows.addWidget(card)
-            card.clicked.connect(lambda checked, asset=symbol: self.select(asset))
-        self.cards[self.symbol].setChecked(True)
-        rule(layout)
-        title = row(layout, 17)
-        title.addWidget(QLabel("Price trends", objectName="heading"))
-        title.addStretch()
-        title.addWidget(QLabel("24h  ·  1h", objectName="muted"))
-        for symbol, card in self.cards.items():
-            trend = row(layout, 17)
-            trend.addWidget(QLabel(symbol, objectName="muted"))
-            trend.addWidget(card.spark, 1)
-        layout.addStretch()
 
     def build_center(self):
         center, layout = panel()
@@ -263,7 +206,7 @@ class Terminal(QMainWindow):
         heading.addStretch()
         self.state = QLabel(objectName="muted")
         heading.addWidget(self.state)
-        self.cursor = mono(QLabel(), 12)
+        self.cursor = mono(QLabel(), 14)
         self.cursor.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         row(layout, 17).addWidget(self.cursor)
         layout.addWidget(self.canvas, 1)
@@ -293,7 +236,7 @@ class Terminal(QMainWindow):
                 row(layout, 16).addWidget(QLabel("Indicators", objectName="heading"))
             line = row(layout, 16)
             line.addWidget(QLabel(name, objectName="muted"))
-            self.fields[name] = mono(QLabel("—"), 13)
+            self.fields[name] = mono(QLabel("—"), 14)
             line.addWidget(self.fields[name], 1, RIGHT)
         layout.addStretch()
 
@@ -315,7 +258,10 @@ class Terminal(QMainWindow):
 
     @property
     def key(self):
-        return self.symbol, self.period.currentText(), self.interval.currentData()
+        key = (self.symbol, self.period.currentText(), self.interval.currentData())
+        if self.comparison:
+            return (*key, (self.symbol, *self.comparison))
+        return key
 
     def toggle_timer(self, active: bool) -> None:
         if active:
@@ -335,7 +281,7 @@ class Terminal(QMainWindow):
         else:
             self.refresh()
 
-    def refresh(self) -> None:
+    def refresh(self, force=False) -> None:
         if self.worker or self.closing:
             return
         self.pending = False
@@ -343,9 +289,12 @@ class Terminal(QMainWindow):
         self.failed_quotes.clear()
         self.reload.setEnabled(False)
         self.message("Loading…")
-        self.worker = Fetch(self.key)
+        self.worker = Fetch(self.key, self.watch, self.store, self.budget, EXTRA, force)
+        self.worker.catalog.connect(self.receive_catalog)
+        self.worker.failed.connect(self.worker_failed)
         self.worker.history.connect(self.receive_history)
         self.worker.quote.connect(self.receive_quote)
+        self.worker.cached_quote.connect(self.receive_cached_quote)
         self.worker.finished.connect(self.finished)
         self.worker.start()
 
@@ -355,7 +304,7 @@ class Terminal(QMainWindow):
         label = "Updating" if loading else "Connected"
         if error:
             label = "Data error" if not self.visible else "Partial data"
-            if len(self.failed_quotes) == len(self.cards) and self.chart_error:
+            if len(self.failed_quotes) == len(self.cards):
                 label = "Offline"
         color = RED if error else BLUE if loading else GREEN
         self.connection.setText("●  " + label)
@@ -377,25 +326,71 @@ class Terminal(QMainWindow):
         return (not self.closing and not self.pending and self.sender() is self.worker
                 and self.worker.key == self.key and not self.worker.isInterruptionRequested())
 
-    def receive_history(self, bars, error: str) -> None:
+    def receive_catalog(self, pairs, error):
+        if self.current():
+            self.catalog = pairs
+            self.catalog_note.setText(("Stale catalog" if pairs else "Markets unavailable") if error
+                                      else f"{len(pairs)} USD markets  ·  Enter to add")
+            self.catalog_note.setToolTip(error)
+            self.filter_markets()
+
+    def worker_failed(self, error):
+        if self.current():
+            self.chart_error = f"Data error · {error}"
+
+    def receive_history(self, series, stamp, error: str) -> None:
         if not self.current():
             return
-        if bars is None:
+        if series is None:
             state = "Stale" if self.key in self.cache else "Unavailable"
             self.chart_error = f"{state} · {error}"
             self.message(self.chart_error, True)
             return
         previous = self.cache.get(self.key)
-        self.cache[self.key] = bars, timestamp()
-        self.message("Updating quotes…")
+        updated = datetime.fromtimestamp(stamp).strftime("%d %b %H:%M")
+        # SQLite retains the underlying history. Bound in-memory comparison grids.
+        self.cache.pop(self.key, None)
+        self.cache[self.key] = series, updated
+        if len(self.cache) > 24:
+            del self.cache[next(iter(self.cache))]
+        if error:
+            self.chart_error = f"Stale · SQLite cache {updated} · {error}"
+            self.message(self.chart_error, True)
+        else:
+            self.message("Updating quotes…")
         # Keep the user's zoom when the latest completed candle has not changed.
-        if not previous or previous[0] != bars:
+        if not previous or previous[0] != series:
             self.render(keep_view=previous is not None)
+
+    def receive_cached_quote(self, symbol, data, stamp, error):
+        if self.current():
+            card = self.cards[symbol]
+            self.failed_quotes.append(symbol)
+            updated = datetime.fromtimestamp(stamp).strftime("%d %b %H:%M")
+            card.update_quote(data, "", updated)
+            card.update_quote(None, f"SQLite · {error}", updated)
+
+    def check_age(self):
+        """Keep freshness labels accurate when automatic polling is off."""
+        if self.worker or self.closing:
+            return
+        now = kraken.time()
+        expired = False
+        for card in self.cards.values():
+            if card.updated and not card.error and now - card.received > 90:
+                card.update_quote(None, "Last quote is over 90 seconds old", card.updated)
+                expired = True
+        if self.visible and now - self.visible[-1].end.timestamp() >= self.key[2] * 60:
+            self.chart_error = "Stale · New candle expected"
+            self.message(self.chart_error, True)
+        elif expired and not self.chart_error:
+            self.message("Stale quotes · Refresh to update", True)
 
     def receive_quote(self, symbol, data, error) -> None:
         if self.current():
-            if data is None:
+            if error:
                 self.failed_quotes.append(symbol)
+            self.cards[symbol].received = kraken.time()
             self.cards[symbol].update_quote(data, error, timestamp())
 
     def finished(self) -> None:
@@ -408,17 +403,19 @@ class Terminal(QMainWindow):
             self.refresh()
         else:
             self.reload.setEnabled(True)
+            self.sort_rows()
             if self.chart_error:
                 self.message(self.chart_error, True)
             elif self.failed_quotes:
                 self.message("Quote errors: " + ", ".join(self.failed_quotes), True)
             else:
-                self.message("Up to date")
+                pending = sum(c.daily_change is None for c in self.cards.values())
+                self.message(f"24h pending: {pending}" if pending else "Up to date")
 
     def update_stats(self, bars):
         self.stat_period.setText(self.key[1])
-        self.stat_name.setText(f"{NAMES[self.symbol]}  /  USD   ·   Last close")
-        self.stat_price.setText(self.last.text() or "—")
+        self.stat_name.setText(f"{NAMES.get(self.symbol, self.symbol)}  /  USD   ·   Last close")
+        self.stat_price.setText(charts.format_price(bars[-1].close) if bars else "—")
         self.range.fraction = None
         self.range.update()
         for field in self.fields.values():
@@ -472,14 +469,18 @@ class Terminal(QMainWindow):
         self.menu_button.setText(f"Indicators  {len(enabled)}" if enabled else "Indicators")
         bars = []
         if available:
-            bars, _ = self.cache[self.key]
+            series, _ = self.cache[self.key]
+            bars = series[self.symbol]
             panels = [name for name in ("rsi", "volume", "volatility") if name in enabled]
             history = bars[EXTRA - indicators.warmup(enabled):]
             self.visible = bars[EXTRA:]
             self.last.setText(charts.format_price(bars[-1].close))
-            charts.draw_chart(self.figure, self.symbol, self.key[1], history,
-                              self.kind.currentText().lower(), enabled, panels, self.key[2])
-            self.style_chart(panels)
+            if self.comparison:
+                self.draw_comparison(series)
+            else:
+                charts.draw_chart(self.figure, self.symbol, self.key[1], history,
+                                  self.kind.currentText().lower(), enabled, panels, self.key[2])
+                self.style_chart(panels)
             self.hover(None)
         try:
             self.update_stats(bars)
@@ -501,6 +502,27 @@ class Terminal(QMainWindow):
             if any(x or y for x, y in limits.values()):
                 self.nav.push_current()
         self.canvas.draw_idle()
+
+    def draw_comparison(self, series):
+        """Use only the visible aligned window for normalization."""
+        self.normalized = markets.indexed({s: bars[EXTRA:] for s, bars in series.items()})
+        self.title.setText("Comparison")
+        self.last.setText("Base 100")
+        self.menu_button.setText("Indicators")
+        axis = self.figure.subplots()
+        axis.set_label("comparison")
+        axis.set_facecolor(PANEL)
+        axis.grid(color=BORDER, linewidth=0.7)
+        axis.spines[:].set_visible(False)
+        axis.tick_params(colors=MUTED, labelsize=10, length=0, pad=8)
+        axis.yaxis.tick_right()
+        axis.axhline(100, linestyle="--", color=MUTED, linewidth=0.9)
+        dates = [bar.end for bar in self.visible]
+        for (symbol, values), color in zip(self.normalized.items(), (BLUE, GREEN, "#E4AB60", "#C29AF5")):
+            axis.plot(dates, values, label=f"{symbol}   {values[-1]:.2f}", color=color, lw=1.8)
+        axis.legend(ncols=2, facecolor=PANEL, edgecolor=BORDER, labelcolor=FG)
+        axis.xaxis.set_major_formatter(DateFormatter("%H:%M" if self.key[1] == "24h" else "%d %b", tz=UTC))
+        axis.margins(x=0.01, y=0.12)
 
     def style_chart(self, panels):
         self.figure.set_facecolor(PANEL)
@@ -546,18 +568,23 @@ class Terminal(QMainWindow):
             index = round((event.xdata - date2num(self.visible[0].end)) / step)
         if 0 <= index < len(self.visible) and getattr(event, "inaxes", None):
             bar = self.visible[index]
-            self.cross.move_to(event, f"{bar.end:%d %b %H:%M} UTC", bar.close)
+            self.cross.move_to(event, f"{bar.end:%d %b %H:%M} UTC", bar.close, bool(self.comparison))
         else:
             self.cross.hide()
         bar = self.visible[index] if 0 <= index < len(self.visible) else self.visible[-1]
         parts = [f"{bar.end:%d %b %H:%M} UTC"]
+        if self.comparison:
+            pos = index if 0 <= index < len(self.visible) else -1
+            parts.extend(f"{s} {values[pos]:.2f}" for s, values in self.normalized.items())
+            self.cursor.setText("   ".join(parts))
+            return
         for label, value in zip("OHLC", (bar.open, bar.high, bar.low, bar.close)):
             parts.append(f"{label} {charts.format_price(value)[1:]}")
         parts.append(f"V {bar.volume:,.2f}")
         self.cursor.setText("   ".join(parts))
 
     def save(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Export chart", "-".join(map(str, self.key)) + ".png",
+        path, _ = QFileDialog.getSaveFileName(self, "Export chart", "-".join([self.symbol, *self.comparison, self.key[1]]) + ".png",
                                               "PNG image (*.png)")
         if path:
             target = Path(path)
@@ -566,6 +593,10 @@ class Terminal(QMainWindow):
             try:
                 axis = self.figure.axes[0]
                 title = f"{self.symbol} / USD   ·   {self.key[1]}   ·   {self.interval.currentText()}   ·   UTC"
+                if self.comparison:
+                    title = f"Comparison · Base 100 · {self.key[1]} · {self.interval.currentText()} UTC"
+                if self.chart_error:
+                    title += " · STALE"
                 axis.set_title(title, loc="left", color=FG, fontsize=14, pad=12)
                 try:
                     self.figure.savefig(target, format="png", dpi=150)
@@ -579,6 +610,7 @@ class Terminal(QMainWindow):
 
     def closeEvent(self, event) -> None:
         self.timer.stop()
+        self.age_timer.stop()
         if self.worker:
             self.closing = True
             self.worker.requestInterruption()
@@ -586,6 +618,7 @@ class Terminal(QMainWindow):
             self.message("Closing after the current request…")
             event.ignore()
         else:
+            self.settings.setValue("sort", self.sort.currentIndex())
             self.settings.setValue("symbol", self.symbol)
             self.settings.setValue("period", self.period.currentText())
             self.settings.setValue("interval", self.interval.currentData())
@@ -602,6 +635,11 @@ class Terminal(QMainWindow):
 
 def run() -> int:
     app = QApplication([])
-    window = Terminal()
+    app.setApplicationName("Crypto Terminal")
+    try:
+        window = Terminal()
+    except (sqlite3.Error, OSError) as error:
+        QMessageBox.critical(None, "Crypto Terminal", f"Cannot open local storage: {error}")
+        return 1
     window.show()
     return app.exec()

@@ -60,13 +60,14 @@ def read_candles(data: object, pair: str) -> list:
     return candles
 
 
-def validate_window(candles: list, interval: int, count: int) -> list:
+def validate_window(candles: list, interval: int, count: int, now: int | None = None) -> list:
     """Require consecutive candles ending in the current UTC interval."""
     if len(candles) < count:
         raise ValueError(f"Need {count} candles, received {len(candles)}")
     window = candles[-count:]
     step = interval * 60
-    now = int(time())
+    if now is None:
+        now = int(time())
     current = now - now % step
     expected = current - (count - 1) * step
     for candle in window:

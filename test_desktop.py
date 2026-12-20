@@ -28,9 +28,18 @@ class DesktopTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch("kraken.time", return_value=NOW))
         self.fetch = self.enterContext(patch("kraken.fetch_ohlc", side_effect=history))
+        self.public = self.enterContext(patch("markets.public", side_effect=self.public_data))
+        self.enterContext(patch("markets.RequestBudget.call",
+                                lambda budget, function, *args: function(*args)))
         self.window = None
         folder = self.enterContext(tempfile.TemporaryDirectory())
         self.settings = QSettings(folder + "/test.ini", QSettings.Format.IniFormat)
+
+    @staticmethod
+    def public_data(endpoint):
+        if endpoint == "Ticker":
+            return {p: {"c": ["110"]} for p in (*desktop.kraken.COINS.values(), "ADAUSD")}
+        return {"ADAUSD": {"status": "online", "wsname": "ADA/USD"}}
 
     def wait_for(self, condition):
         limit = time.monotonic() + 6
@@ -91,6 +100,7 @@ class DesktopTests(unittest.TestCase):
         card = window.cards["BTC"]
         price = card.price.text()
         self.fetch.side_effect = ConnectionError("Offline")
+        self.public.side_effect = ConnectionError("Offline")
         window.reload.click()
         self.wait_for(lambda: window.worker is None)
         self.assertIn("Stale", window.status.text())
@@ -103,6 +113,7 @@ class DesktopTests(unittest.TestCase):
         self.assertFalse(window.visible)
         self.assertIn("Unavailable", window.status.text())
         self.fetch.side_effect = history
+        self.public.side_effect = self.public_data
         window.timer.timeout.emit()
         self.wait_for(lambda: window.worker is None)
         self.assertIn("Up to date", window.status.text())
@@ -158,6 +169,9 @@ class DesktopTests(unittest.TestCase):
             return history(pair, interval)
 
         self.fetch.side_effect = one_error
+        quotes = self.public_data("Ticker")
+        del quotes["ETHUSD"]
+        self.public.side_effect = lambda endpoint: quotes
         window.refresh()
         self.wait_for(lambda: window.worker is None)
         self.assertIn("Quote errors: ETH", window.status.text())
@@ -263,7 +277,8 @@ class DesktopTests(unittest.TestCase):
         trace = row.spark.values.copy()
         self.assertEqual(len(trace), 25)
         self.fetch.side_effect = TimeoutError("Offline")
-        window.refresh()
+        self.public.side_effect = TimeoutError("Offline")
+        window.reload.click()
         self.assertIn("Loading", window.state.text())
         self.wait_for(lambda: window.worker is None)
         self.assertTrue(row.spark.stale)
@@ -274,3 +289,83 @@ class DesktopTests(unittest.TestCase):
         self.assertTrue(window.canvas_notice.isVisible())
         self.assertFalse(window.export.isEnabled())
         self.assertEqual(window.fields["Volume"].text(), "—")
+
+    def test_edit_sort_and_restore_watchlist(self):
+        window = self.launch()
+        window.search.setText("ada")
+        window.search.returnPressed.emit()
+        self.wait_for(lambda: window.worker is None)
+        self.assertEqual(window.symbol, "ADA")
+        window.move_selected(-1)
+        self.assertEqual(list(window.watch)[-2:], ["ADA", "TRX"])
+        window.cards["ADA"].update_quote((2, -4, []), "", "12:00")
+        window.sort.setCurrentIndex(4)
+        self.assertIs(window.rows.itemAt(0).widget(), window.cards["ADA"])
+        window.sort.setCurrentIndex(6)
+        self.assertIs(window.rows.itemAt(0).widget(), window.cards["ADA"])
+        window.sort.setCurrentIndex(1)
+        self.assertIs(window.rows.itemAt(0).widget(), window.cards["BTC"])
+        window.sort.setCurrentIndex(0)
+        window.close()
+        restored = self.launch()
+        self.assertEqual(list(restored.watch)[-2:], ["ADA", "TRX"])
+        restored.remove_selected()
+        self.wait_for(lambda: restored.worker is None)
+        self.assertNotIn("ADA", restored.store.watch())
+
+    def test_compare_and_return_to_single(self):
+        window = self.launch()
+        window.activate_market("BTC", ["ETH", "SOL", "TRX"])
+        self.wait_for(lambda: window.worker is None)
+        self.assertEqual(len(window.normalized), 4)
+        self.assertTrue(all(values[0] == 100 for values in window.normalized.values()))
+        self.assertIn("Base 100", window.last.text())
+        self.assertFalse(window.kind.isEnabled())
+        self.assertNotIn("$", window.cursor.text())
+        self.assertEqual(len(window.figure.axes[0].get_legend().texts), 4)
+        window.cards["SOL"].click()
+        self.wait_for(lambda: window.worker is None)
+        self.assertFalse(window.comparison)
+        self.assertTrue(window.kind.isEnabled())
+        self.assertIn("$", window.last.text())
+
+    def test_cached_chart_after_restart_offline(self):
+        window = self.launch()
+        window.close()
+        self.public.side_effect = TimeoutError("offline")
+        self.fetch.side_effect = TimeoutError("offline")
+        with patch("kraken.time", return_value=NOW + 600):
+            window = self.launch()
+            self.assertIn("SQLite", window.status.text())
+            self.assertIn("Stale", window.cards["ETH"].status.text())
+            self.assertIn("SQLite", window.cards["ETH"].toolTip())
+            self.assertIn("Stale", window.state.text())
+            self.assertTrue(window.visible)
+
+    def test_shortcut_and_quote_age(self):
+        from PySide6.QtTest import QTest
+        from PySide6.QtCore import Qt
+
+        window = self.launch()
+        window.auto.click()
+        window.activateWindow()
+        self.app.processEvents()
+        QTest.keyClick(window, Qt.Key.Key_K, Qt.KeyboardModifier.ControlModifier)
+        self.assertTrue(window.search.hasFocus())
+        QTest.keyClick(window, Qt.Key.Key_B, Qt.KeyboardModifier.ControlModifier)
+        self.assertTrue(window.stats.isHidden())
+        with patch("kraken.time", return_value=NOW + 95):
+            window.check_age()
+            self.assertIn("Stale", window.cards["BTC"].status.text())
+        with patch("kraken.time", return_value=NOW + 301):
+            window.check_age()
+            self.assertIn("Stale", window.state.text())
+
+    def test_warm_refresh_cost(self):
+        window = self.launch()
+        self.fetch.reset_mock()
+        self.public.reset_mock()
+        window.timer.timeout.emit()
+        self.wait_for(lambda: window.worker is None)
+        self.public.assert_called_once_with("Ticker")
+        self.fetch.assert_not_called()

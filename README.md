@@ -1,4 +1,4 @@
-# Crypto Terminal v0.7
+# Crypto Terminal v0.8
 
 Crypto Terminal prints a single color-coded snapshot of BTC, ETH, SOL and TRX prices in USD. It also plots historical prices using candles from [Kraken’s public OHLC endpoint](https://docs.kraken.com/api-reference/market-data/get-ohlc-data). No account or API key is required. The application cannot place orders.
 
@@ -29,15 +29,15 @@ python main.py --gui
 
 The desktop uses PySide6 Widgets and Matplotlib QtAgg. Start with `--gui` alone. Without arguments the CLI still prints the table. The first launch opens BTC in 24h line mode with automatic refresh enabled.
 
-![Desktop workspace with simulated prices](crypto-terminal-v0.7-1920.png)
+![Four simulated markets in the v0.8 comparison workspace](crypto-terminal-v0.8.png)
 
-[Full 2560 × 1440 preview](crypto-terminal-v0.7-2560.png) · Both screenshots use simulated data.
+The preview uses simulated data.
 
 The desktop uses Inter or the system sans-serif font, plus JetBrains Mono or a system fixed-width fallback for numeric values. Keep `terminal.svg` and `terminal.qss` beside `desktop.py`.
 
 | Control | Action |
 |---|---|
-| Watchlist | Select BTC, ETH, SOL or TRX. Rows show USD quotes and approximate daily changes. The small charts show hourly closes including the current quote. |
+| Watchlist | Click a market to show its individual chart. Rows show USD quotes and approximate daily changes. The small charts show hourly closes including the current quote. |
 | Splitters / Statistics | Drag between panels to resize. Toggle the right panel to see range statistics and the latest indicator values. |
 | Chart toolbar | Choose range, candle interval, Line or Candle, and open the Indicators menu. |
 | Indicator checkboxes | Toggle the six indicators independently using cached history. |
@@ -55,13 +55,40 @@ The desktop uses Inter or the system sans-serif font, plus JetBrains Mono or a s
 
 The statistics panel uses the entire selected period, independent of zoom. The starting close is the baseline for percentage change. High, low, bar count and total base-asset volume exclude the candle that ended at that baseline. The blue range marker shows the latest close between low and high. Indicator values use the selected candle interval.
 
-On normal exit Qt saves window geometry, panel widths and visibility, market, period, interval, chart type, indicators and automatic refresh in the user settings for `CryptoTerminal/Desktop`. Market data and zoom are session-only.
+### Watchlist and market discovery
 
-Each refresh uses a single worker thread. It loads the selected chart first, then each of the four quotes. Selection changes discard obsolete responses and queue only the last selection. An in-flight HTTP call may need to finish before a new selection loads or the app closes. Changing the chart type or indicators does not make a network request. Refresh keeps manually adjusted axis limits, even when a new candle arrives. Home returns to the full range. Changing the market, range, interval or chart type resets the view.
+Press **Ctrl+K**, enter a ticker or USD pair and click a match or press Enter. Search uses Kraken's public [AssetPairs directory](https://docs.kraken.com/api-reference/market-data/get-tradable-asset-pairs), filtered to online spot markets quoted in USD. Bitcoin and Dogecoin use BTC and DOGE in the UI. Search also supports a small dictionary of full names. Where a name is missing, use the symbol. USDT-quoted pairs and other quote currencies are outside this workspace.
 
-The GUI always requests 200 extra completed candles for immediate indicator toggles. A market with too little history can still work in CLI mode with fewer indicators. Watchlist quotes include the current hourly candle, while the chart ends at the last completed candle. Update times use the computer's local clock. The chart and cursor use UTC.
+Select a row to remove it or move it with the arrow buttons. Keep at least one asset as the active market. The menu sorts by display name (symbol fallback), numeric USD price or approximate 24-hour change in either direction. Missing values appear last. Manual order is saved separately. Moving an asset switches to Manual mode.
 
-If a request fails, **Stale** marks the last successful data for that row or chart. Hover over a failed row for details. **Unavailable** means there is no previous snapshot. Chart snapshots are kept in memory per asset, period and interval until exit. A saved PNG contains the plotted data without the window's freshness status.
+### Comparing markets
+
+Choose the primary market, click **Compare**, then select one to three additional watchlist assets. Each line uses **100 × close / first visible close**. For example, 103 represents a 3% increase from the first close. All lines must have matching UTC timestamps. The app rejects mismatched grids and does not fill gaps. Moving the pointer shows indexed values. The statistics panel still describes the primary asset in USD. The selected period remains the normalization baseline when zooming. Click any watchlist row to return to the individual chart and its indicators.
+
+### Keyboard shortcuts
+
+| Keys | Action |
+|---|---|
+| Ctrl+K / Enter | Focus search / add the highlighted result |
+| Ctrl+Delete | Remove the selected market |
+| Alt+Up / Alt+Down | Move in manual order |
+| Ctrl+M | Choose comparison markets |
+| F5 | Refresh, including the selected chart history |
+| Ctrl+S | Export PNG |
+| Ctrl+I | Open the individual chart's indicators |
+| Ctrl+B | Toggle statistics |
+| Ctrl+0 | Reset chart view |
+
+### Local data and refresh behavior
+
+The desktop creates `markets.sqlite3` in Qt's per-user application data directory (`QStandardPaths.AppLocalDataLocation`). It saves watchlist edits immediately and retains the most recent quote snapshots, market directory and OHLC history per market and interval. Removing an asset leaves cached history available for reuse. On normal exit, QSettings stores the selected market, sort mode, geometry, layout, period, interval, chart type, indicator switches and refresh preference. Comparison selection and zoom are session-only. The CLI keeps its original four assets and does not use this database.
+
+- Search runs locally. The directory refreshes after 24 hours. An older fallback is marked **Stale catalog**.
+- A single worker serializes requests, discards obsolete selections and skips overlapping timer ticks. Current completed candles are reused until the next candle boundary. Manual refresh bypasses that chart cache. Changing indicators, chart type or sort order does not request new data.
+- One [Ticker request](https://docs.kraken.com/api-reference/market-data/get-ticker-information) provides last prices for the entire watchlist. The approximate 24-hour change uses a separate hourly baseline. At most six missing hourly histories are filled per refresh. **24h pending** means the price is available but the change and sparkline are waiting for data. Additional cycles can be needed with a large list. With automatic refresh disabled, use F5.
+- Desktop requests are spaced at least 1.05 seconds apart, following [Kraken public rate guidance](https://support.kraken.com/gb/articles/206548367-what-are-the-api-rate-limits-). Rate-limit responses trigger a cooldown. Other applications on the same IP may share the limit.
+- **Stale** marks old data after errors, quotes older than 90 seconds or missing new closed candles. Hover over the row or status to see details. **Unavailable** means there is no usable snapshot. A stale chart export includes a warning. Timestamps for updates are local. Chart times use UTC.
+- The GUI uses 200 extra candles to initialize indicators. A market with too little history can still show a quote. Automatic refresh preserves manually adjusted axes. Home returns to full range. An in-flight HTTP call may finish before a selection change or shutdown completes.
 
 ## Historical charts
 
@@ -169,7 +196,12 @@ Desktop tests render offscreen with real Qt events and worker threads. For headl
 | File | Purpose |
 |---|---|
 | `main.py` | CLI, default table and desktop entry point |
-| `desktop.py` | PySide6 workspace, embedded canvas, refresh worker and snapshots |
+| `desktop.py` | PySide6 workspace, embedded canvas and comparison charts |
+| `markets.py` | SQLite storage, public market API, pacing and normalization |
+| `market_worker.py` | Serialized requests and hourly history queue |
+| `watchlist.py` | Search, editing, sorting, shortcuts and comparison selection |
+| `test_markets.py` | Cache, rate limit, batching and normalization tests |
+| `report-v0.8.md` | v0.8 implementation and verification report in Polish |
 | `workspace_ui.py` | Watchlist, sparklines, crosshair and range marker |
 | `terminal.qss`, `terminal.svg` | Desktop theme and original application icon |
 | `report-v0.7.md` | Redesign and verification report in Polish |
