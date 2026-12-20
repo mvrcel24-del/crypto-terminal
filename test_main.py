@@ -1,6 +1,7 @@
 """Offline regression tests for Crypto Terminal."""
 
 import io
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -12,7 +13,8 @@ import main
 
 def payload(pair="XBTUSD", old="100", current="110"):
     """Build 25 hourly candles with configurable closing prices."""
-    candles = [[i * 3600, "0", "0", "0", "100", "0", "0", 1] for i in range(25)]
+    start = int(time.time() // 3600 - 24) * 3600
+    candles = [[start + i * 3600, "0", "0", "0", "100", "0", "0", 1] for i in range(25)]
     candles[0][4] = old
     candles[-1][4] = current
     return {"error": [], "result": {"last": 123, pair: candles}}
@@ -75,7 +77,7 @@ class MarketTests(unittest.TestCase):
                 payload("TRXUSD", old="0.25", current="0.25"),
             ]
             with self.assertLogs(main.logger, level="WARNING") as logs:
-                main.main()
+                main.main([])
         self.assertEqual(get.call_count, 4)
         self.assertIn("ETH (ETHUSD)", logs.output[0])
         self.assertIn("historical", logs.output[0])
@@ -94,7 +96,7 @@ class MarketTests(unittest.TestCase):
             get.side_effect = [requests.Timeout("timed out"), http_error, bad_json,
                                requests.ConnectionError("offline")]
             with self.assertLogs(main.logger, level="WARNING") as logs:
-                main.main()
+                main.main([])
         table = console.return_value.print.call_args.args[0]
         self.assertEqual(table.row_count, 4)
         self.assertEqual(len(logs.output), 4)

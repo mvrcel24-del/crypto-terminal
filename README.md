@@ -1,6 +1,6 @@
-# Crypto Terminal
+# Crypto Terminal v0.4
 
-Crypto Terminal prints a single color-coded snapshot of BTC, ETH, SOL and TRX prices in USD. It reads hourly candles from [Kraken’s public OHLC endpoint](https://docs.kraken.com/api-reference/market-data/get-ohlc-data). No account or API key is required. The application cannot place orders.
+Crypto Terminal prints a single color-coded snapshot of BTC, ETH, SOL and TRX prices in USD. It also plots historical prices using candles from [Kraken’s public OHLC endpoint](https://docs.kraken.com/api-reference/market-data/get-ohlc-data). No account or API key is required. The application cannot place orders.
 
 ## Quick start
 
@@ -15,7 +15,34 @@ python main.py
 
 On Windows PowerShell, create the environment with `py -3.14 -m venv .venv` and activate it with `.\.venv\Scripts\Activate.ps1`. Then run the same installation and launch commands.
 
-The application uses Requests and Rich. The pinned requirements also include packages from the development environment.
+The application uses Requests, Rich and Matplotlib. The pinned requirements also include packages from the development environment.
+
+## Historical charts
+
+Run without arguments for the original table. Use `--chart` with BTC, ETH, SOL or TRX (case-insensitive) to open a Matplotlib window. The default chart covers 24 hours.
+
+```sh
+python main.py --chart BTC
+python main.py --chart ETH --period 7d
+python main.py --chart SOL --period 30d --save sol.png
+python main.py --chart TRX --period 24h --save trx.png
+python main.py --help
+python main.py --version
+```
+
+Use `--save FILE.png` to write a 1650 × 825 PNG without opening a window. This works on a headless server. The parent directory must exist. Saving replaces any existing file at that path. Interactive viewing requires a desktop and a GUI backend such as TkAgg.
+
+| Period | Candle interval | Closing prices plotted |
+|---|---:|---:|
+| `24h` | 5 minutes | 289 |
+| `7d` | 1 hour | 169 |
+| `30d` | 4 hours | 181 |
+
+[Kraken OHLC](https://docs.kraken.com/api-reference/market-data/get-ohlc-data) provides up to 720 completed candles plus the current unfinished candle. A full 30-day span with both endpoints would need 721 hourly closes, so the 30-day chart uses four-hour candles. Each chart uses one request and ends at the latest completed close. Its last price can differ from the live table.
+
+The Tokyo Night line chart labels prices in USD and closing times in UTC. The program checks the selected window for consecutive, aligned timestamps ending in the current interval. It rejects missing history and invalid closing prices instead of filling gaps. Check your system clock if timestamps are rejected. A request crossing an interval boundary may need a retry.
+
+Chart errors return exit code 1. Invalid arguments return 2. A table run returns 0 even when individual rows are unavailable.
 
 ## Reading the table
 
@@ -35,7 +62,7 @@ Example with simulated data and one unavailable market
 
 Green indicates a gain or no change. Red indicates a loss. Run the command again for a new snapshot.
 
-**Why the tilde?** The calculation compares the latest close of the current unfinished candle with the close 24 hourly entries earlier. With continuous data, the elapsed time is about 23–24 hours. The program does not check for gaps in timestamps.
+**Why the tilde?** The calculation compares the latest close of the current unfinished candle with the close 24 hourly entries earlier. With continuous data, the elapsed time is about 23–24 hours. The table requires 25 consecutive hourly timestamps.
 
 | USD price | Display |
 |---|---|
@@ -71,7 +98,9 @@ The tests use `unittest.mock` to simulate Kraken responses and network failures.
 | File | Purpose |
 |---|---|
 | `main.py` | HTTP requests, validation, calculations and terminal output |
-| `test_main.py` | Offline tests |
+| `test_main.py` | Offline table and API tests |
+| `test_charts.py` | Chart, CLI, timestamp and PNG tests |
+| `report-v0.4.md` | v0.4 verification report in Polish |
 | `requirements.txt` | Pinned environment dependencies |
 | `analysis.md` | Initial review in Polish |
 | `report.md` | Implementation and verification report in Polish |
