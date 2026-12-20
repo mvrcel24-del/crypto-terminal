@@ -9,6 +9,7 @@ import requests
 from rich.console import Console
 
 import main
+import kraken
 
 
 def payload(pair="XBTUSD", old="100", current="110"):
@@ -22,25 +23,25 @@ def payload(pair="XBTUSD", old="100", current="110"):
 
 class MarketTests(unittest.TestCase):
     def test_request_and_internal_names(self):
-        with patch("main.requests.get") as get:
+        with patch("kraken.requests.get") as get:
             get.return_value.json.return_value = payload("XXBTZUSD")
-            self.assertEqual(main.get_market_data("XBTUSD"), (110, 10))
+            self.assertEqual(kraken.get_market_data("XBTUSD"), (110, 10))
             get.assert_called_once_with(
-                main.URL, params={"pair": "XBTUSD", "interval": 60}, timeout=15
+                kraken.URL, params={"pair": "XBTUSD", "interval": 60}, timeout=15
             )
             get.return_value.raise_for_status.assert_called_once_with()
-        self.assertEqual(main.parse_market_data(payload("XETHZUSD", current=75), "ETHUSD"),
+        self.assertEqual(kraken.parse_market_data(payload("XETHZUSD", current=75), "ETHUSD"),
                          (75, -25))
 
     def test_invalid_structure(self):
         for data in (None, [], {}, {"error": None}, {"error": ["Unknown pair"]},
                      {"error": []}, payload("ETHUSD")):
             with self.subTest(data=data), self.assertRaises(ValueError):
-                main.parse_market_data(data, "XBTUSD")
+                kraken.parse_market_data(data, "XBTUSD")
         for result in (None, [], {}, {"last": 1}, {"XBTUSD": {}},
                        {"XBTUSD": []}, {"XBTUSD": [[0] * 5] * 24}):
             with self.subTest(result=result), self.assertRaises(ValueError):
-                main.parse_market_data({"error": [], "result": result}, "XBTUSD")
+                kraken.parse_market_data({"error": [], "result": result}, "XBTUSD")
 
     def test_bad_candles(self):
         for index in (0, -1):
@@ -48,18 +49,18 @@ class MarketTests(unittest.TestCase):
                 data = payload()
                 data["result"]["XBTUSD"][index] = candle
                 with self.subTest(index=index, candle=candle), self.assertRaises(ValueError):
-                    main.parse_market_data(data, "XBTUSD")
+                    kraken.parse_market_data(data, "XBTUSD")
 
     def test_invalid_prices(self):
         for field in ("old", "current"):
             for value in (0, "0", -1, True, None, [], {}, "", "bad", "NaN",
                           "Infinity", "-inf", float("nan"), float("inf"), 10**400):
                 with self.subTest(field=field, value=value), self.assertRaises(ValueError):
-                    main.parse_market_data(payload(**{field: value}), "XBTUSD")
+                    kraken.parse_market_data(payload(**{field: value}), "XBTUSD")
 
     def test_change_overflow(self):
         with self.assertRaisesRegex(ValueError, "out of range"):
-            main.parse_market_data(payload(old="1e-300", current="1e300"), "XBTUSD")
+            kraken.parse_market_data(payload(old="1e-300", current="1e300"), "XBTUSD")
 
     def test_price_precision(self):
         for value, expected in ((1234.567, "$1,234.57"), (1, "$1.00"), (0.28374, "$0.2837"),
@@ -71,7 +72,7 @@ class MarketTests(unittest.TestCase):
     def test_one_bad_pair_does_not_stop_table(self):
         output = io.StringIO()
         console = Console(file=output, width=100, color_system=None)
-        with patch("main.Console", return_value=console), patch("main.requests.get") as get:
+        with patch("main.Console", return_value=console), patch("kraken.requests.get") as get:
             get.return_value.json.side_effect = [
                 payload(), payload("ETHUSD", old=0), payload("SOLUSD", current=80),
                 payload("TRXUSD", old="0.25", current="0.25"),
@@ -92,7 +93,7 @@ class MarketTests(unittest.TestCase):
         http_error.raise_for_status.side_effect = requests.HTTPError("503")
         bad_json = Mock()
         bad_json.json.side_effect = ValueError()
-        with patch("main.Console") as console, patch("main.requests.get") as get:
+        with patch("main.Console") as console, patch("kraken.requests.get") as get:
             get.side_effect = [requests.Timeout("timed out"), http_error, bad_json,
                                requests.ConnectionError("offline")]
             with self.assertLogs(main.logger, level="WARNING") as logs:

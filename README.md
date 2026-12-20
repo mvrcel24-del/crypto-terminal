@@ -1,4 +1,4 @@
-# Crypto Terminal v0.4
+# Crypto Terminal v0.5
 
 Crypto Terminal prints a single color-coded snapshot of BTC, ETH, SOL and TRX prices in USD. It also plots historical prices using candles from [Kraken’s public OHLC endpoint](https://docs.kraken.com/api-reference/market-data/get-ohlc-data). No account or API key is required. The application cannot place orders.
 
@@ -30,7 +30,30 @@ python main.py --help
 python main.py --version
 ```
 
-Use `--save FILE.png` to write a 1650 × 825 PNG without opening a window. This works on a headless server. The parent directory must exist. Saving replaces any existing file at that path. Interactive viewing requires a desktop and a GUI backend such as TkAgg.
+### Candles and optional indicators
+
+Choose `--type line` (default) or `--type candle`. All indicator switches are independent and off by default. For example, compare two moving averages on a line chart or export the full candlestick view.
+
+```sh
+python main.py --chart ETH --period 7d --type line --sma20 --sma50
+python main.py --chart BTC --period 30d --type candle --sma20 --sma50 --ema20 --rsi --volume --volatility --save btc.png
+```
+
+Green candles close at or above the open. Red candles close below it. The body spans open to close, and the wick spans low to high. All panels share the UTC close-time axis. These are descriptive statistics only.
+
+| Flag | Calculation and display |
+|---|---|
+| `--sma20`, `--sma50` | Trailing arithmetic mean of 20 or 50 closes, overlaid on price |
+| `--ema20` | First 20 closes averaged, then updated with weight 2/21, overlaid on price |
+| `--rsi` | Wilder RSI 14 in a separate panel. Initialize average gains and losses from 14 price changes. Update each average as (13 × previous + current) / 14. RSI = 100 × average gain / (average gain + average loss). A completely flat series gives 50. |
+| `--volume` | Volume per candle in units of the base asset, in a separate panel |
+| `--volatility` | Separate panel showing 100 times the sample standard deviation (divisor 19 for variance) of 20 simple returns, each computed as close / previous close − 1. Values are percentages per candle without annualization. |
+
+Periods count candles. A 20-period window spans 100 minutes on 24h charts, 20 hours on 7d charts and 80 hours on 30d charts. Volatility values across these intervals have different time scales.
+
+### Export and history
+
+Use `--save FILE.png` to write a PNG without opening a window. The base image is 1650 × 825 pixels and grows taller for additional panels. This works on a headless server. The parent directory must exist. Saving replaces any existing file at that path. Interactive viewing requires a desktop and a GUI backend such as TkAgg.
 
 | Period | Candle interval | Closing prices plotted |
 |---|---:|---:|
@@ -40,7 +63,9 @@ Use `--save FILE.png` to write a 1650 × 825 PNG without opening a window. This 
 
 [Kraken OHLC](https://docs.kraken.com/api-reference/market-data/get-ohlc-data) provides up to 720 completed candles plus the current unfinished candle. A full 30-day span with both endpoints would need 721 hourly closes, so the 30-day chart uses four-hour candles. Each chart uses one request and ends at the latest completed close. Its last price can differ from the live table.
 
-The Tokyo Night line chart labels prices in USD and closing times in UTC. The program checks the selected window for consecutive, aligned timestamps ending in the current interval. It rejects missing history and invalid closing prices instead of filling gaps. Check your system clock if timestamps are rejected. A request crossing an interval boundary may need a retry.
+Before plotting, the program validates the visible and preceding candles. OHLC prices must be finite and positive, both open and close must lie between low and high, and volume must be finite and nonnegative. It keeps 19 preceding closes for SMA 20, 49 for SMA 50, 20 for volatility, or 200 for EMA and RSI. Only the longest requested history is needed. With all indicators, the three periods require 489, 369 and 381 completed candles respectively. The chart fails if required history is missing. Recursive indicators can differ slightly from calculations seeded on a longer series.
+
+The Tokyo Night chart labels prices in USD and closing times in UTC. The program checks the selected window for consecutive, aligned timestamps ending in the current interval. It rejects missing history and invalid closing prices instead of filling gaps. Check your system clock if timestamps are rejected. A request crossing an interval boundary may need a retry.
 
 Chart errors return exit code 1. Invalid arguments return 2. A table run returns 0 even when individual rows are unavailable.
 
@@ -97,7 +122,12 @@ The tests use `unittest.mock` to simulate Kraken responses and network failures.
 
 | File | Purpose |
 |---|---|
-| `main.py` | HTTP requests, validation, calculations and terminal output |
+| `main.py` | CLI and default table |
+| `kraken.py` | Public API, OHLCV validation and time windows |
+| `indicators.py` | Moving averages, RSI and volatility |
+| `charts.py` | Tokyo Night charts and PNG export |
+| `test_indicators.py` | Mathematical reference cases |
+| `report-v0.5.md` | v0.5 verification report in Polish |
 | `test_main.py` | Offline table and API tests |
 | `test_charts.py` | Chart, CLI, timestamp and PNG tests |
 | `report-v0.4.md` | v0.4 verification report in Polish |
