@@ -1,6 +1,7 @@
-//! In-memory virtual USD accounting. No I/O, exchange connection or wall clock.
-//! Input amounts are exact decimal strings. Pass an explicit quote snapshot
-//! and UTC second to every simulated trade or valuation.
+//! Virtual USD accounting and its SQLite persistence adapter.
+//! The domain calculation is independent of I/O, exchange connections and the
+//! wall clock. Input amounts are exact decimal strings, with explicit quotes
+//! and UTC seconds supplied by the caller.
 mod allocation;
 mod decimal;
 mod simulation;
@@ -9,8 +10,9 @@ pub use allocation::{AllocationKind, AllocationSlice};
 pub use decimal::Decimal;
 use decimal::{DISPLAY, LEDGER};
 pub use simulation::{
-    Account, AccountId, Confirmation, Observation, ObservationIssue, Preview, PreviewId,
-    Simulation, SimulationError,
+    Account, AccountId, AccountRecord, Confirmation, Observation, ObservationIssue, Preview,
+    PreviewId, Simulation, SimulationError, SqliteSimulation, StorageError, TradeRecord,
+    ValuationRecord,
 };
 use std::collections::BTreeMap;
 

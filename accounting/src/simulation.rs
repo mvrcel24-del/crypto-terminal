@@ -9,12 +9,36 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 #[cfg(test)]
 mod invariants;
+mod storage;
+pub use storage::{AccountRecord, SqliteSimulation, StorageError, TradeRecord, ValuationRecord};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AccountId(u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PreviewId(u64);
+
+impl AccountId {
+    /// Opaque identifier within the owning simulation or database.
+    pub fn from_raw(value: u64) -> Option<Self> {
+        (value != 0).then_some(Self(value))
+    }
+
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
+
+impl PreviewId {
+    /// Restore a previously issued identifier for a retry in the same store.
+    pub fn from_raw(value: u64) -> Option<Self> {
+        (value != 0).then_some(Self(value))
+    }
+
+    pub fn get(self) -> u64 {
+        self.0
+    }
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SimulationError {
@@ -88,6 +112,7 @@ pub struct Preview {
     pub fill: Fill,
 }
 
+#[derive(Clone)]
 struct Pending {
     preview: Preview,
     // Preserve the original input scale and exponent for the replay.

@@ -47,6 +47,29 @@ impl Decimal {
         Self::new(100.into(), 0)
     }
 
+    /// Decode canonical fixed-point ledger output, including signed amounts
+    /// and derived scales beyond the limits for user inputs.
+    pub(crate) fn from_stored(text: &str) -> Option<Self> {
+        if text.len() > 256 {
+            return None;
+        }
+        let negative = text.starts_with('-');
+        let raw = text.strip_prefix('-').unwrap_or(text);
+        let (whole, fraction) = raw.split_once('.').unwrap_or((raw, ""));
+        let digits = format!("{whole}{fraction}");
+        if digits.is_empty() || !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        let coefficient: BigInt = digits.parse().ok()?;
+        let negative_zero = negative && coefficient == BigInt::ZERO;
+        let value = Self {
+            coefficient: if negative { -coefficient } else { coefficient },
+            scale: fraction.len().try_into().ok()?,
+            negative_zero,
+        };
+        (value.to_string() == text).then_some(value)
+    }
+
     /// Check the exponent before expanding any power of ten. Do not normalize
     /// trailing zeros away before enforcing the input scale.
     pub(crate) fn parse(text: &str, places: i32, allow_zero: bool) -> Option<Self> {

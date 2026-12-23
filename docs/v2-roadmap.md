@@ -1,10 +1,12 @@
 # Crypto Terminal 2.0 migration roadmap
 
-M2 complete · 23 December 2026 · [Audit, parity rules and design](v2-architecture.md) · [M1 verification report](v2-m1-report.md) · [M2 verification report](v2-m2-report.md)
+M3 complete · 23 December 2026 · [Audit, parity rules and design](v2-architecture.md) · [M1 verification report](v2-m1-report.md) · [M2 verification report](v2-m2-report.md) · [M3 verification report](v2-m3-report.md)
 
 **M1 passed on Windows x64.** The [standalone Rust crate](../accounting/Cargo.toml) matched the v0.9 reference for 23 scenarios, including 120 post-creation operations. Both debug and release passed 12 Rust tests. The comparison covers intermediate values, decimal scale and rejection categories. See the [report](v2-m1-report.md) for reproduction and limits.
 
-**M2 passed on Windows x64.** The in-memory simulation service adds preview confirmation, allocation and observation lifecycle. All 22 new tests and 12 M1 tests pass in debug and release. Python fixture regeneration still matches all 23 scenarios. M3 is the next pending milestone.
+**M2 passed on Windows x64.** The in-memory simulation service adds preview confirmation, allocation and observation lifecycle. Its report records 34 passing tests. The committed M1/M2 baseline expanded to 41 tests before M3. Python fixture regeneration still matches all 23 scenarios.
+
+**M3 passed on Windows x64.** The SQLite simulation adapter persists exact ledger amounts, account and confirmation identifiers, trades and valuation observations. Both debug and release pass 57 Rust tests, including all 41 prior tests. Reopening two accounts reconciles every ledger row, competing buys commit once, injected final valuation errors roll back the fill, and repeated confirmation IDs return the original result across restart. Native Arch Linux execution remains pending. M4 is the next pending milestone.
 
 Keep v0.9 runnable throughout, use isolated v2 files and temporary test databases, and protect the original Python code, user database and `main`.
 
@@ -16,7 +18,7 @@ Each row delivers one reviewable outcome. Dependencies identify what must exist 
 |---|---|---|---|
 | M1 ✓ | — | Python reference fixtures and pure Rust accounting, including fees, position basis, partial and full sales, valuation, returns and quote validity | Passed the worked sequences, mixed markets and boundary cases below. Zero fixture differences. |
 | M2 ✓ | M1 | Simulation preview, confirmation, allocation and observation lifecycle | Passed revision changes, quote expiry, duplicate confirmation, allocation, gaps, pre-creation clock reversal and 240 fixed-seed mixed operations with final liquidation. |
-| M3 | M2 | SQLite schema, transactions and restart | Reopen two portfolios and compare every row. Race two 6000 buys against 10000 and accept exactly one. Inject a final valuation failure and verify complete rollback. Repeated confirmation IDs create one trade. |
+| M3 ✓ | M2 | SQLite schema, transactions and restart | Passed row-for-row restart reconciliation, competing 6000 buys against 10000 with one commit, complete rollback on final valuation failure, and duplicate confirmations during concurrent calls and after restart. |
 | M4 | M3 | CSV and transaction paging | Same-second trades remain in ID order, newest first on screen, oldest first in export. Compare exact Python CSV bytes across accounts, empty history, tiny amounts, pagination and failed saves. |
 | M5 | M4 | Optional legacy import into a separate file | Migrate a synthetic v0.9 DB, reconcile IDs, positions, balances, gaps and CSV, and verify source bytes unchanged. Refuse duplicates, damaged rows and unsupported schemas. Test interrupted import and rollback. |
 | M6 | Platform checks | Minimal Tauri 2 shell with React, TypeScript, Tailwind and fixture-backed IPC | Launch on native Windows and Linux. Verify typed success/error replies, reconnect to a fresh snapshot after reload, close during work, and deny unrelated file and network access. |
@@ -61,7 +63,7 @@ For a Debian-family development image, verify `libwebkit2gtk-4.1-dev`, `build-es
 
 ## Dependency and licensing review
 
-The [M1 lockfile](../accounting/Cargo.lock) resolves the standalone accounting crate. Its two direct dependency licenses were checked against Cargo metadata. The remaining entries are upstream screening for the future desktop application. Validate exact releases, feature flags, generated assets, build tools, transitive libraries and redistributed native runtimes before shipping.
+The [M3 lockfile](../accounting/Cargo.lock) resolves the standalone accounting crate, including rusqlite 0.44.0 and bundled SQLite 3.55.0. The direct dependency licenses were checked against Cargo metadata. The remaining entries are upstream screening for the future desktop application. Validate exact releases, feature flags, generated assets, build tools, transitive libraries and redistributed native runtimes before shipping.
 
 | Candidate and purpose | Upstream license evidence and action |
 |---|---|
@@ -87,4 +89,4 @@ No project LICENSE is tracked. Confirm ownership and distribution terms for appl
 | Can streaming prices authorize simulations? | Keep REST as the explicit simulator reference and WS as a labeled display enhancement. A policy change needs new freshness and confirmation tests. | M14 |
 | Which license and market-data usage terms govern release? | Confirm with the project owner and review pinned dependencies and distribution rights. | Before external distribution |
 
-The decisions above remain open after M2. M3 has not started.
+The decisions above remain open after M3. M4 has not started.
