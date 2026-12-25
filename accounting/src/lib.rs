@@ -10,9 +10,9 @@ pub use allocation::{AllocationKind, AllocationSlice};
 pub use decimal::Decimal;
 use decimal::{DISPLAY, LEDGER};
 pub use simulation::{
-    Account, AccountId, AccountRecord, Confirmation, Observation, ObservationIssue, Preview,
-    PreviewId, Simulation, SimulationError, SqliteSimulation, StorageError, TradeRecord,
-    ValuationRecord,
+    Account, AccountId, AccountRecord, Confirmation, HistoryTrade, MAX_PAGE_SIZE, Observation,
+    ObservationIssue, Preview, PreviewId, Simulation, SimulationError, SqliteSimulation,
+    StorageError, TradeCursor, TradePage, TradeRecord, ValuationRecord,
 };
 use std::collections::BTreeMap;
 

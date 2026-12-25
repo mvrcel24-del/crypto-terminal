@@ -10,7 +10,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 #[cfg(test)]
 mod invariants;
 mod storage;
-pub use storage::{AccountRecord, SqliteSimulation, StorageError, TradeRecord, ValuationRecord};
+pub use storage::{
+    AccountRecord, HistoryTrade, MAX_PAGE_SIZE, SqliteSimulation, StorageError, TradeCursor,
+    TradePage, TradeRecord, ValuationRecord,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AccountId(u64);

@@ -6,6 +6,9 @@ use crate::{Position, valid_id};
 use rusqlite::{Connection, OptionalExtension, Row, TransactionBehavior, params};
 use std::{fmt, path::Path, time::Duration};
 
+mod history;
+pub use history::{HistoryTrade, MAX_PAGE_SIZE, TradeCursor, TradePage};
+
 const SCHEMA_VERSION: i64 = 1;
 const APPLICATION_ID: i64 = 0x4354_5632;
 
@@ -16,6 +19,9 @@ pub enum StorageError {
     UnsupportedSchema(i64),
     ForeignDatabase,
     Corrupt(&'static str),
+    InvalidPageSize,
+    InvalidCursor,
+    Export(std::io::Error),
     Database(rusqlite::Error),
 }
 
@@ -55,6 +61,9 @@ impl fmt::Display for StorageError {
             Self::UnsupportedSchema(version) => write!(f, "unsupported schema version {version}"),
             Self::ForeignDatabase => f.write_str("database is not a Crypto Terminal v2 store"),
             Self::Corrupt(reason) => write!(f, "invalid database: {reason}"),
+            Self::InvalidPageSize => write!(f, "page size must be between 1 and {MAX_PAGE_SIZE}"),
+            Self::InvalidCursor => f.write_str("cursor belongs to a different portfolio"),
+            Self::Export(error) => write!(f, "CSV export failed: {error}"),
             Self::Database(error) => write!(f, "database operation failed: {error}"),
         }
     }
@@ -64,6 +73,7 @@ impl std::error::Error for StorageError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
             Self::Database(error) => Some(error),
+            Self::Export(error) => Some(error),
             _ => None,
         }
     }
@@ -382,7 +392,8 @@ impl SqliteSimulation {
         Ok(result)
     }
 
-    /// Full ordered history for reconciliation. Paging and export are M4.
+    /// Full ordered history for reconciliation, including each valuation.
+    /// Use trade_page for bounded reads of execution details.
     pub fn trades(&mut self, id: AccountId) -> Result<Vec<TradeRecord>, StorageError> {
         let tx = self.connection.transaction()?;
         load_account(&tx, id)?;
@@ -634,18 +645,38 @@ fn read_observation(db: &Connection, id: i64) -> Result<ValuationRecord, Storage
     })
 }
 
+fn read_fill(row: &Row<'_>, start: usize) -> rusqlite::Result<Fill> {
+    let side = match row.get::<_, String>(start + 2)?.as_str() {
+        "BUY" => Side::Buy,
+        "SELL" => Side::Sell,
+        _ => {
+            return Err(rusqlite::Error::FromSqlConversionFailure(
+                start + 2,
+                rusqlite::types::Type::Text,
+                "invalid trade side".into(),
+            ));
+        }
+    };
+    Ok(Fill {
+        symbol: row.get(start)?,
+        pair: row.get(start + 1)?,
+        side,
+        units: amount(row, start + 3)?,
+        price: amount(row, start + 4)?,
+        fee_pct: amount(row, start + 5)?,
+        gross: amount(row, start + 6)?,
+        commission: amount(row, start + 7)?,
+        released: amount(row, start + 8)?,
+        realized: amount(row, start + 9)?,
+        cash_after: amount(row, start + 10)?,
+    })
+}
+
 fn read_trade(db: &Connection, id: i64) -> Result<TradeRecord, StorageError> {
     let (account, preview, revision, stamp, fill) = db.query_row(
         "SELECT portfolio_id, confirmation_id, account_revision, stamp, symbol, pair, side, units, price, fee, gross, commission, released, realized, cash_after FROM trades WHERE id = ?1",
         [id], |r| {
-            let side = match r.get::<_, String>(6)?.as_str() {
-                "BUY" => Side::Buy,
-                "SELL" => Side::Sell,
-                _ => return Err(rusqlite::Error::InvalidQuery),
-            };
-            Ok((AccountId(unsigned(r, 0)?), PreviewId(unsigned(r, 1)?), unsigned(r, 2)?, r.get::<_, i64>(3)?, Fill {
-                symbol: r.get(4)?, pair: r.get(5)?, side, units: amount(r, 7)?, price: amount(r, 8)?, fee_pct: amount(r, 9)?, gross: amount(r, 10)?, commission: amount(r, 11)?, released: amount(r, 12)?, realized: amount(r, 13)?, cash_after: amount(r, 14)?,
-            }))
+            Ok((AccountId(unsigned(r, 0)?), PreviewId(unsigned(r, 1)?), unsigned(r, 2)?, r.get::<_, i64>(3)?, read_fill(r, 4)?))
         })?;
     let valuation_id: i64 = db.query_row(
         "SELECT id FROM valuations WHERE trade_id = ?1 AND portfolio_id = ?2",

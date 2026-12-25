@@ -1,4 +1,6 @@
 use rusqlite::Connection;
+#[path = "storage/history.rs"]
+mod history;
 use std::{
     fs,
     path::PathBuf,

@@ -1,12 +1,14 @@
 # Crypto Terminal 2.0 migration roadmap
 
-M3 complete · 23 December 2026 · [Audit, parity rules and design](v2-architecture.md) · [M1 verification report](v2-m1-report.md) · [M2 verification report](v2-m2-report.md) · [M3 verification report](v2-m3-report.md)
+M4 complete · 25 December 2026 · [Audit, parity rules and design](v2-architecture.md) · [M1 verification report](v2-m1-report.md) · [M2 verification report](v2-m2-report.md) · [M3 verification report](v2-m3-report.md) · [M4 verification report](v2-m4-report.md)
 
 **M1 passed on Windows x64.** The [standalone Rust crate](../accounting/Cargo.toml) matched the v0.9 reference for 23 scenarios, including 120 post-creation operations. Both debug and release passed 12 Rust tests. The comparison covers intermediate values, decimal scale and rejection categories. See the [report](v2-m1-report.md) for reproduction and limits.
 
 **M2 passed on Windows x64.** The in-memory simulation service adds preview confirmation, allocation and observation lifecycle. Its report records 34 passing tests. The committed M1/M2 baseline expanded to 41 tests before M3. Python fixture regeneration still matches all 23 scenarios.
 
-**M3 passed on Windows x64.** The SQLite simulation adapter persists exact ledger amounts, account and confirmation identifiers, trades and valuation observations. Both debug and release pass 57 Rust tests, including all 41 prior tests. Reopening two accounts reconciles every ledger row, competing buys commit once, injected final valuation errors roll back the fill, and repeated confirmation IDs return the original result across restart. Native Arch Linux execution remains pending. M4 is the next pending milestone.
+**M3 passed on Windows x64.** The SQLite simulation adapter persists exact ledger amounts, account and confirmation identifiers, trades and valuation observations. Both debug and release pass 57 Rust tests, including all 41 prior tests. Reopening two accounts reconciles every ledger row, competing buys commit once, injected final valuation errors roll back the fill, and repeated confirmation IDs return the original result across restart. Native Arch Linux execution remains pending.
+
+**M4 passed on Windows x64.** Portfolio history uses execution IDs for newest-first paging and oldest-first CSV export. All 16 Python reference exports matched byte for byte. Debug and release each passed 68 Rust tests, including 11 new M4 tests. All 65 Python tests passed with the pinned environment. M5 is pending.
 
 Keep v0.9 runnable throughout, use isolated v2 files and temporary test databases, and protect the original Python code, user database and `main`.
 
@@ -19,7 +21,7 @@ Each row delivers one reviewable outcome. Dependencies identify what must exist 
 | M1 ✓ | — | Python reference fixtures and pure Rust accounting, including fees, position basis, partial and full sales, valuation, returns and quote validity | Passed the worked sequences, mixed markets and boundary cases below. Zero fixture differences. |
 | M2 ✓ | M1 | Simulation preview, confirmation, allocation and observation lifecycle | Passed revision changes, quote expiry, duplicate confirmation, allocation, gaps, pre-creation clock reversal and 240 fixed-seed mixed operations with final liquidation. |
 | M3 ✓ | M2 | SQLite schema, transactions and restart | Passed row-for-row restart reconciliation, competing 6000 buys against 10000 with one commit, complete rollback on final valuation failure, and duplicate confirmations during concurrent calls and after restart. |
-| M4 | M3 | CSV and transaction paging | Same-second trades remain in ID order, newest first on screen, oldest first in export. Compare exact Python CSV bytes across accounts, empty history, tiny amounts, pagination and failed saves. |
+| M4 ✓ | M3 | CSV and transaction paging | Passed same-second ordering in both directions, isolated accounts, empty history, exact tiny amounts, paging across 100,000 interleaved rows and failed saves. All 16 Python CSV exports matched. |
 | M5 | M4 | Optional legacy import into a separate file | Migrate a synthetic v0.9 DB, reconcile IDs, positions, balances, gaps and CSV, and verify source bytes unchanged. Refuse duplicates, damaged rows and unsupported schemas. Test interrupted import and rollback. |
 | M6 | Platform checks | Minimal Tauri 2 shell with React, TypeScript, Tailwind and fixture-backed IPC | Launch on native Windows and Linux. Verify typed success/error replies, reconnect to a fresh snapshot after reload, close during work, and deny unrelated file and network access. |
 | M7 | M6 | Chart feasibility test with local fixtures | On both webviews demonstrate linked panes, UTC labels, rectangle zoom, vertical and horizontal range restore, Back/Forward, high-DPI PNG and visible attribution. Resolve library gaps before expanding controls. |
@@ -43,7 +45,7 @@ Each row delivers one reviewable outcome. Dependencies identify what must exist 
 
 ### Broader verification and rollback
 
-- **Behavior.** When the pinned environment is available, run the full Python offline suite including offscreen Qt, retaining the current 18-pass result as a partial baseline only. Map `test_main` and `test_charts` to M8/M11 and Python CLI regression, `test_markets` to M8–M10/M13, `test_indicators` to M12, `test_portfolio` to M1–M5, and `test_desktop` to M6–M7 and M10–M15. Add coverage for preview replacement, channel loss, import and shutdown. Test visible behavior across renderers, not Matplotlib internals.
+- **Behavior.** M4 established a 65-test Python offline baseline with the pinned environment, including offscreen Qt. Map `test_main` and `test_charts` to M8/M11 and Python CLI regression, `test_markets` to M8–M10/M13, `test_indicators` to M12, `test_portfolio` to M1–M5, and `test_desktop` to M6–M7 and M10–M15. Add coverage for preview replacement, channel loss, import and shutdown. Test visible behavior across renderers, not Matplotlib internals.
 - **Performance.** Repeat identical cold/warm datasets, delayed responses, four-series comparison, 100 markets and large history loads on each OS. Capture time to first usable quote/chart, p50/p95 input latency, peak memory, request counts and DB growth. Record the baseline before setting release budgets. Fail deterministic regressions such as redundant fetches, unbounded queues, obsolete results or duplicate observations. Investigate p95 changes with a trace.
 - **Desktop.** Verify keyboard-only workflows, screen-reader labels, reduced motion, narrow windows, 1920 × 1080 and 2560 × 1440, scaling from 100–200%, monitor removal, sleep/wake, system time jumps, stale states, native save dialogs and cancellation. Verify file contents after export on both systems.
 - **Recovery.** Test locked and read-only files, interrupted writes, corrupt cache, newer schema and insufficient disk space. Keep the prior app and DB available. A failed upgrade restores the prior v2 backup. A return to Python opens its untouched original state. Export v2-only trades separately before a user switches back. No dual writes.
@@ -89,4 +91,4 @@ No project LICENSE is tracked. Confirm ownership and distribution terms for appl
 | Can streaming prices authorize simulations? | Keep REST as the explicit simulator reference and WS as a labeled display enhancement. A policy change needs new freshness and confirmation tests. | M14 |
 | Which license and market-data usage terms govern release? | Confirm with the project owner and review pinned dependencies and distribution rights. | Before external distribution |
 
-The decisions above remain open after M3. M4 has not started.
+The decisions above remain open after M4. M5 has not started.
